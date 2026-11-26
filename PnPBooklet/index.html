@@ -105,6 +105,10 @@
           <label for="sigPages">Pages per signature <span class="help" tabindex="0" data-tip="Long booklets don't fold flat or staple. Split them into signatures of this many pages (a multiple of 4, e.g. 16), each folded on its own, then stack and glue or sew them. 0 folds the whole booklet as one.">?</span></label>
           <input type="number" id="sigPages" value="0" min="0" max="400" step="4">
         </div>
+        <div class="control-group">
+          <label for="creep">Creep per sheet (mm) <span class="help" tabindex="0" data-tip="Folded inside each other, inner sheets stick out at the open edge, and trimming cuts into their margin. Each sheet's pages move this far further toward the spine than the sheet around it. About the paper's thickness: 0.1 for 80 gsm.">?</span></label>
+          <input type="number" id="creep" value="0" min="0" max="2" step="0.05" data-unit="mm">
+        </div>
       </div>
 
       <!-- Grid Layout -->

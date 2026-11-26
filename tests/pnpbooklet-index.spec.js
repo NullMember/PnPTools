@@ -245,6 +245,28 @@ test('a long booklet is split into signatures', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => buildSides(readConfig(), state.pages.length)[0].cells.map((c) => c.page))).toEqual([19, 0]);
 });
 
+test('creep moves the pages of inner sheets toward the spine', async ({ page }) => {
+  await page.selectOption('#mode', 'saddle');
+  await page.selectOption('#scaleMode', 'stretch');
+  await setNumber(page, 'creep', 0.5);
+  await page.setInputFiles('#fileInput', await makePdf(page, 20)); // 5 folded sheets
+  await expect(sideLabel(page)).toContainText('1 of 10');
+  const placed = await page.evaluate(() => {
+    const cfg = readConfig();
+    return buildSides(cfg, state.pages.length).map((s) => s.cells.map((c) => {
+      const p = placePage(pageInfo(state.pages[c.page]), cfg, c);
+      return [c.col, +p.dx.toFixed(3), +p.dw.toFixed(3)];
+    }));
+  });
+  expect(placed[0]).toEqual([[0, 0, 148], [1, 0, 148]]); // the outer sheet stays put
+  // The innermost sheet (front and back): the left page moves right, the right page left.
+  expect(placed[8]).toEqual([[0, 2, 146], [1, 0, 146]]);
+  expect(placed[9]).toEqual([[0, 2, 146], [1, 0, 146]]);
+  // Each sheet in a signature starts again from the outside.
+  await page.fill('#sigPages', '8');
+  await expect.poll(() => page.evaluate(() => buildSides(readConfig(), state.pages.length)[4].cells.map((c) => c.shift))).toEqual([0, -0]);
+});
+
 test('pages use paper sizes, and card sheets go to Layout', async ({ page }) => {
   await expect(page.locator('#pagePreset')).toHaveValue('a5');
   await expect(page.locator('#pagePreset option', { hasText: 'Poker' })).toHaveCount(0);

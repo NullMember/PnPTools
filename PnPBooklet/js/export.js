@@ -77,13 +77,14 @@ async function buildPDF() {
     loadingText.textContent = `Building PDF page ${s + 1}/${sides.length}...`;
     if (s > 0) pdf.addPage([cfg.sheetW, cfg.sheetH], orientation);
 
-    for (const { row, col, page } of sides[s].cells) {
+    for (const cell of sides[s].cells) {
+      const { row, col, page } = cell;
       if (page === null) continue; // blank booklet page
       const x_mm = geo.cellX(col);
       const y_mm = geo.cellY(row);
 
       const pg = state.pages[page];
-      const p = placePage(pageInfo(pg), cfg);
+      const p = placePage(pageInfo(pg), cfg, cell);
       if (p.dw) {
         const src = pg.pdfPage
           ? await renderPdfPageAt(pg.pdfPage, pg.rotation, p.fullWmm, outputDpi)

@@ -44,7 +44,7 @@ async function generatePreviewSheet() {
   const pxPerMM = canvasW / cfg.sheetW;
 
   // Render the side's pages at the size they're drawn (sharper on HiDPI).
-  const places = side.cells.map((cell) => (cell.page === null ? null : placePage(pageInfo(state.pages[cell.page]), cfg)));
+  const places = side.cells.map((cell) => (cell.page === null ? null : placePage(pageInfo(state.pages[cell.page]), cfg, cell)));
   const dpr = window.devicePixelRatio || 1;
   const sources = await Promise.all(side.cells.map(({ page }, i) => (page === null ? null : pageSource(state.pages[page], places[i].fullWmm * pxPerMM * dpr))));
   if (token !== previewToken) return;

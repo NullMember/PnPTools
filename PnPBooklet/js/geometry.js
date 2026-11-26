@@ -19,6 +19,7 @@ function readConfig() {
     direction: saddle ? 'lr-tb' : v('direction'),
     duplex: saddle ? 'off' : v('duplex'),
     sigPages: saddle ? Math.max(0, parseInt(v('sigPages')) || 0) : 0,
+    creep: saddle ? Math.max(0, f('creep')) : 0,
     borderStyle: v('borderStyle'),
     borderWidth: f('borderWidth'),
     borderColor: v('borderColor'),
@@ -168,13 +169,16 @@ function buildSides(cfg, pageCount) {
         const row = Math.floor(k / across);
         const left = 2 * (k % across);
         const f = folded[s];
+        // Creep: inner sheets stick out at the open edge once folded, and
+        // trimming eats their margin, so their pages move toward the spine.
+        const creep = f.sheet * cfg.creep;
         front.push(
-          { row, col: left, page: f.front[0] },
-          { row, col: left + 1, page: f.front[1] },
+          { row, col: left, page: f.front[0], shift: creep },
+          { row, col: left + 1, page: f.front[1], shift: -creep },
         );
         back.push(
-          { row, col: mirror(left + 1), page: f.back[0] },
-          { row, col: mirror(left), page: f.back[1] },
+          { row, col: mirror(left + 1), page: f.back[0], shift: creep },
+          { row, col: mirror(left), page: f.back[1], shift: -creep },
         );
       }
       sides.push({ label: `Sheet ${sheet} · front`, cells: front });
@@ -346,8 +350,9 @@ function croppedAspect(info, cfg) {
 // in mm from the cell's top-left { dx, dy, dw, dh } (dw 0: nothing shows);
 // and fullWmm, the width the whole source prints at (to render it sharp).
 // Scale: stretch fills the cell, fit keeps the proportions inside it, fill
-// keeps them and covers the cell, trimming what overflows.
-function placePage(info, cfg) {
+// keeps them and covers the cell, trimming what overflows. The cell's
+// `shift` (mm, booklet creep) then moves the page sideways within the cell.
+function placePage(info, cfg, cell = {}) {
   const { pageW, pageH } = cfg;
   const src = sourceMm(info, cfg);
   const sx = Math.min(Math.max(cfg.cropLeft / src.w, 0), 0.99);
@@ -363,7 +368,12 @@ function placePage(info, cfg) {
     else { dw = box.w; dh = box.w / ratio; }
   }
   const placed = { sx, sy, sw, sh, dx: box.x + (box.w - dw) / 2, dy: box.y + (box.h - dh) / 2, dw, dh };
-  return { ...clipPlaced(placed, box), fullWmm: dw / sw };
+  const fitted = clipPlaced(placed, box);
+  if (cell.shift && fitted.dw) {
+    fitted.dx += cell.shift;
+    Object.assign(fitted, clipPlaced(fitted, { x: 0, y: 0, w: pageW, h: pageH }));
+  }
+  return { ...fitted, fullWmm: dw / sw };
 }
 
 // Trim a placement to a rectangle (mm in the cell), trimming its source too.
