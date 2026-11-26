@@ -418,6 +418,29 @@ test('JPEG pages keep their original image data', async ({ page }) => {
   expect(fs.readFileSync(pdf.path).includes(bytes)).toBe(true);
 });
 
+test('a JPEG marked to be shown turned is redrawn as shown, not copied', async ({ page }) => {
+  const jpeg = await page.evaluate(async () => {
+    const c = document.createElement('canvas');
+    c.width = 300; c.height = 420;
+    const g = c.getContext('2d');
+    g.fillStyle = '#c33'; g.fillRect(0, 0, 300, 210);
+    g.fillStyle = '#33c'; g.fillRect(0, 210, 300, 210);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  });
+  // EXIF APP1 with Orientation = 3 (upside down), right after the start marker.
+  const tiff = Buffer.from([0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 3, 0, 0, 0, 0, 0, 0]);
+  const payload = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]);
+  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, (payload.length + 2) >> 8, (payload.length + 2) & 255]), payload]);
+  const raw = Buffer.from(jpeg);
+  const bytes = Buffer.concat([raw.subarray(0, 2), app1, raw.subarray(2)]);
+  expect(await page.evaluate((b) => PnP.jpegInfo(new Uint8Array(b)), [...bytes])).toEqual({ components: 3, orientation: 3 });
+
+  await page.setInputFiles('#fileInput', { name: 'Turned.jpg', mimeType: 'image/jpeg', buffer: bytes });
+  const pdf = await download(page, () => page.click('#downloadBtn'));
+  expect(fs.readFileSync(pdf.path).includes(raw.subarray(200, 400))).toBe(false); // not the stored data
+});
+
 // Colours of an exported PDF's first page at points given as fractions of the page.
 async function exportedColours(page, path, points) {
   const b64 = fs.readFileSync(path).toString('base64');

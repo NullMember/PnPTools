@@ -110,8 +110,11 @@ function sourceEmbedder(out) {
     const file = state.sourceFiles[pg.src];
     let obj = null;
     try {
-      if (file.type === 'image/jpeg') obj = await out.embedJpg(await file.arrayBuffer());
-      else if (file.type === 'image/png') obj = await out.embedPng(await file.arrayBuffer());
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const jpeg = PnP.jpegInfo(bytes);
+      // Only an upright greyscale or RGB JPEG shows as its bytes say.
+      if (jpeg && jpeg.orientation === 1 && (jpeg.components === 1 || jpeg.components === 3)) obj = await out.embedJpg(bytes);
+      else if (file.type === 'image/png') obj = await out.embedPng(bytes);
     } catch (err) {
       obj = null;
     }
