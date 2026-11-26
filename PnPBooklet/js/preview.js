@@ -23,6 +23,7 @@ function updateModeUI() {
   const saddle = document.getElementById('mode').value === 'saddle';
   document.getElementById('gridPanel').hidden = saddle;
   document.getElementById('directionPanel').hidden = saddle;
+  document.getElementById('bookletPanel').hidden = !saddle;
 }
 
 // PDF pages are rendered for each preview, so a newer preview can start
@@ -152,10 +153,16 @@ async function generatePreviewSheet() {
     hint.className = 'input-hint';
     const flip = `Print double-sided, flipping on the ${flipEdge(cfg)} edge`;
     if (cfg.mode === 'saddle') {
-      const folded = bookletSheetCount(state.pages.length);
-      const blanks = folded * 4 - state.pages.length;
-      const cut = cfg.cols > 2 || cfg.rows > 1 ? `, cut the ${folded} booklet sheets apart, stack them in order (sheet 1 outermost)` : '';
-      hint.textContent = `${flip}${cut}, fold and staple.${blanks ? ` ${blanks} blank page(s) added.` : ''}`;
+      const count = state.pages.length;
+      const folded = bookletSheetCount(count);
+      const blanks = folded * 4 - count;
+      const per = signaturePages(cfg, count);
+      const sigs = Math.ceil((folded * 4) / per);
+      const cut = cfg.cols > 2 || cfg.rows > 1 ? `, cut the ${folded} booklet sheets apart` : '';
+      const fold = sigs > 1
+        ? `. Make ${sigs} signatures of up to ${per} pages: stack each one's sheets in order (its first sheet outermost) and fold it, then stack the signatures in order and bind them`
+        : `${cut ? `${cut}, stack them in order (sheet 1 outermost)` : ''}, fold and staple`;
+      hint.textContent = `${flip}${sigs > 1 ? cut : ''}${fold}.${blanks ? ` ${blanks} blank page(s) added.` : ''}`;
     } else {
       hint.textContent = `${flip}. Each back prints behind its front.`;
     }

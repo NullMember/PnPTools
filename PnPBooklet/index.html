@@ -98,6 +98,15 @@
         </div>
       </div>
 
+      <!-- Booklet -->
+      <div class="panel" id="bookletPanel" hidden>
+        <div class="panel-title">Booklet Binding</div>
+        <div class="control-group">
+          <label for="sigPages">Pages per signature <span class="help" tabindex="0" data-tip="Long booklets don't fold flat or staple. Split them into signatures of this many pages (a multiple of 4, e.g. 16), each folded on its own, then stack and glue or sew them. 0 folds the whole booklet as one.">?</span></label>
+          <input type="number" id="sigPages" value="0" min="0" max="400" step="4">
+        </div>
+      </div>
+
       <!-- Grid Layout -->
       <div class="panel" id="gridPanel">
         <div class="panel-title">Grid Layout <span class="help" tabindex="0" data-tip="Pages across and down each sheet.">?</span></div>

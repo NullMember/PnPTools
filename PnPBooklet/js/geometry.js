@@ -18,6 +18,7 @@ function readConfig() {
     pair: 1, // pages kept together (no gap between them): 2 for booklet spreads
     direction: saddle ? 'lr-tb' : v('direction'),
     duplex: saddle ? 'off' : v('duplex'),
+    sigPages: saddle ? Math.max(0, parseInt(v('sigPages')) || 0) : 0,
     borderStyle: v('borderStyle'),
     borderWidth: f('borderWidth'),
     borderColor: v('borderColor'),
@@ -54,6 +55,35 @@ function readConfig() {
 // Folded sheets in a saddle-stitch booklet of `pageCount` pages (4 pages each).
 function bookletSheetCount(pageCount) {
   return Math.max(1, Math.ceil(pageCount / 4));
+}
+
+// Pages in each signature (a multiple of 4); the whole booklet when unset.
+function signaturePages(cfg, pageCount) {
+  const total = bookletSheetCount(pageCount) * 4;
+  return cfg.sigPages > 0 ? Math.min(total, Math.ceil(cfg.sigPages / 4) * 4) : total;
+}
+
+// Every folded sheet of the booklet in print order. A long booklet is split
+// into signatures: small booklets, each folded on its own and then stacked.
+// Blank pages (null) pad the end. Each sheet:
+// { sig, sheet (0 = outermost of its signature), front: [left, right], back: [left, right] }
+function bookletSheets(cfg, pageCount) {
+  const total = bookletSheetCount(pageCount) * 4;
+  const per = signaturePages(cfg, pageCount);
+  const real = (i) => (i < pageCount ? i : null);
+  const sheets = [];
+  for (let start = 0, sig = 0; start < total; start += per, sig++) {
+    const size = Math.min(per, total - start);
+    for (let s = 0; s < size / 4; s++) {
+      sheets.push({
+        sig,
+        sheet: s,
+        front: [real(start + size - 1 - 2 * s), real(start + 2 * s)],
+        back: [real(start + 2 * s + 1), real(start + size - 2 - 2 * s)],
+      });
+    }
+  }
+  return sheets;
 }
 
 // Which printer duplex setting puts the backs where buildSides puts them:
@@ -128,24 +158,23 @@ function buildSides(cfg, pageCount) {
   const sides = [];
   const mirror = (col) => cfg.cols - 1 - col;
   if (cfg.mode === 'saddle') {
-    const n = bookletSheetCount(pageCount) * 4;
-    const real = (i) => (i < pageCount ? i : null);
+    const folded = bookletSheets(cfg, pageCount);
     const across = cfg.cols / 2;
     const perSheet = across * cfg.rows;
-    const spreads = n / 4;
-    for (let first = 0, sheet = 1; first < spreads; first += perSheet, sheet++) {
+    for (let first = 0, sheet = 1; first < folded.length; first += perSheet, sheet++) {
       const front = [], back = [];
-      for (let s = first; s < Math.min(first + perSheet, spreads); s++) {
+      for (let s = first; s < Math.min(first + perSheet, folded.length); s++) {
         const k = s - first;
         const row = Math.floor(k / across);
         const left = 2 * (k % across);
+        const f = folded[s];
         front.push(
-          { row, col: left, page: real(n - 1 - 2 * s) },
-          { row, col: left + 1, page: real(2 * s) },
+          { row, col: left, page: f.front[0] },
+          { row, col: left + 1, page: f.front[1] },
         );
         back.push(
-          { row, col: mirror(left + 1), page: real(2 * s + 1) },
-          { row, col: mirror(left), page: real(n - 2 - 2 * s) },
+          { row, col: mirror(left + 1), page: f.back[0] },
+          { row, col: mirror(left), page: f.back[1] },
         );
       }
       sides.push({ label: `Sheet ${sheet} · front`, cells: front });

@@ -228,6 +228,23 @@ test('cut and fold marks frame the booklet spreads', async ({ page }) => {
   expect(fs.readFileSync(pdf.path, 'latin1')).toMatch(/\[[\d.]+ [\d.]+\] 0\.? d/); // the dashed fold marks
 });
 
+test('a long booklet is split into signatures', async ({ page }) => {
+  await page.selectOption('#mode', 'saddle');
+  await page.fill('#sigPages', '8');
+  await page.setInputFiles('#fileInput', await makePdf(page, 20));
+  await expect(sideLabel(page)).toContainText('1 of 10');
+  await expect(page.locator('.input-hint', { hasText: 'Make 3 signatures of up to 8 pages' })).toBeVisible();
+  const pages = await page.evaluate(() => buildSides(readConfig(), state.pages.length).map((s) => s.cells.map((c) => c.page)));
+  expect(pages).toEqual([
+    [7, 0], [1, 6], [5, 2], [3, 4], // pages 1–8
+    [15, 8], [9, 14], [13, 10], [11, 12], // pages 9–16
+    [19, 16], [17, 18], // pages 17–20
+  ]);
+  // 0 folds the whole booklet as one.
+  await page.fill('#sigPages', '0');
+  await expect.poll(() => page.evaluate(() => buildSides(readConfig(), state.pages.length)[0].cells.map((c) => c.page))).toEqual([19, 0]);
+});
+
 test('pages use paper sizes, and card sheets go to Layout', async ({ page }) => {
   await expect(page.locator('#pagePreset')).toHaveValue('a5');
   await expect(page.locator('#pagePreset option', { hasText: 'Poker' })).toHaveCount(0);
