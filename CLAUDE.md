@@ -20,7 +20,7 @@ Pages sites redirecting here.)
 | `PnPAlign` | Align colour/rotation/scale/position of scanned cards | `index.html`, `js/app.js` + helpers |
 | `PnPBleed` | Add bleed to card images | `index.html`, `js/app.js`, `bleed.js`, `edge.js`, `sides.js` |
 | `PnPLayout` | Pack odd-shaped pieces onto sheets, lay cards out in a grid with crop marks, or put fronts and backs on one page to fold | `index.html` (pack), `grid.html` (card grid), `fold.html`; one `js/app.js` reads the page's `data-mode`; `packer.js` runs in the `pack-worker.js` Web Worker, `grid.js` does grid and fold |
-| `PnPBooklet` | Tile pages / impose saddle-stitch booklets | `index.html`, `js/main.js` + modules |
+| `PnPBooklet` | Tile pages (single/double-sided, cut-and-stack), impose saddle-stitch booklets (signatures, creep) or one-sheet mini-zines | `index.html`, `js/main.js` + modules |
 | `PnPCut` | Cutting-machine grids, line-art editor, sheet assembler | `index.html`, `editor.html`, `sheet.html` |
 | `PnPTuckBox` | Tuck boxes, two-piece boxes, sleeves; print PDF + cut/score SVG | `index.html`, `js/app.js`, `geometry.js`, `render.js`, `art-editor.js` (per-panel crop / zoom / pan dialog) |
 
