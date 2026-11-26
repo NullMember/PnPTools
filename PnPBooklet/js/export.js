@@ -83,18 +83,20 @@ async function buildPDF() {
       const y_mm = geo.cellY(row);
 
       const pg = state.pages[page];
-      const origW_mm = cfg.pageW + cfg.cropLeft + cfg.cropRight;
-      const src = pg.pdfPage
-        ? await renderPdfPageAt(pg.pdfPage, pg.rotation, origW_mm, outputDpi)
-        : previewSource(pg); // image pages are kept at full resolution
-      const { sx, sy, sw, sh } = cropRect(src, cfg);
-      const cropCanvas = document.createElement('canvas');
-      cropCanvas.width = Math.max(1, Math.round(sw));
-      cropCanvas.height = Math.max(1, Math.round(sh));
-      cropCanvas.getContext('2d').drawImage(src.canvas, sx, sy, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
-      if (pg.pdfPage) src.canvas.width = 0; // release the high-res render
-      const dataURL = usePng ? cropCanvas.toDataURL('image/png') : cropCanvas.toDataURL('image/jpeg', 0.95);
-      pdf.addImage(dataURL, usePng ? 'PNG' : 'JPEG', x_mm, y_mm, cfg.pageW, cfg.pageH, undefined, 'FAST');
+      const p = placePage(pageInfo(pg), cfg);
+      if (p.dw) {
+        const src = pg.pdfPage
+          ? await renderPdfPageAt(pg.pdfPage, pg.rotation, p.fullWmm, outputDpi)
+          : previewSource(pg); // image pages are kept at full resolution
+        const sw = p.sw * src.width, sh = p.sh * src.height;
+        const cropCanvas = document.createElement('canvas');
+        cropCanvas.width = Math.max(1, Math.round(sw));
+        cropCanvas.height = Math.max(1, Math.round(sh));
+        cropCanvas.getContext('2d').drawImage(src.canvas, p.sx * src.width, p.sy * src.height, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
+        if (pg.pdfPage) src.canvas.width = 0; // release the high-res render
+        const dataURL = usePng ? cropCanvas.toDataURL('image/png') : cropCanvas.toDataURL('image/jpeg', 0.95);
+        pdf.addImage(dataURL, usePng ? 'PNG' : 'JPEG', x_mm + p.dx, y_mm + p.dy, p.dw, p.dh, undefined, 'FAST');
+      }
 
       if (cfg.pageNumEnabled) drawPageNumber(pdf, cfg, String(page + cfg.pageNumStart), x_mm, y_mm);
       drawPdfBorder(pdf, cfg, x_mm, y_mm);

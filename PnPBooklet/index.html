@@ -74,6 +74,15 @@
             <input type="number" id="pageH" value="210" min="5" max="1000" step="1" data-unit="mm">
           </div>
         </div>
+        <div class="control-group">
+          <label for="scaleMode">Scale <span class="help" tabindex="0" data-tip="How each source page fills its page cell. Fit keeps its proportions and leaves margins, Fill keeps them and trims the overflow, Stretch fills the cell exactly.">?</span></label>
+          <select id="scaleMode">
+            <option value="fit">Fit (keep proportions)</option>
+            <option value="fill">Fill (keep proportions, trim)</option>
+            <option value="stretch">Stretch</option>
+          </select>
+        </div>
+        <button type="button" class="btn-secondary btn-small" id="matchPageBtn">Match page shape to source</button>
         <div class="input-hint">For card sheets, use Layout tool.</div>
         <div id="sendSlot"></div>
       </div>

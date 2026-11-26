@@ -43,8 +43,9 @@ async function generatePreviewSheet() {
   const pxPerMM = canvasW / cfg.sheetW;
 
   // Render the side's pages at the size they're drawn (sharper on HiDPI).
-  const fullW = (cfg.pageW + cfg.cropLeft + cfg.cropRight) * pxPerMM * (window.devicePixelRatio || 1);
-  const sources = await Promise.all(side.cells.map(({ page }) => (page === null ? null : pageSource(state.pages[page], fullW))));
+  const places = side.cells.map((cell) => (cell.page === null ? null : placePage(pageInfo(state.pages[cell.page]), cfg)));
+  const dpr = window.devicePixelRatio || 1;
+  const sources = await Promise.all(side.cells.map(({ page }, i) => (page === null ? null : pageSource(state.pages[page], places[i].fullWmm * pxPerMM * dpr))));
   if (token !== previewToken) return;
 
   const canvas = document.createElement('canvas');
@@ -76,8 +77,11 @@ async function generatePreviewSheet() {
     }
 
     const src = sources[i];
-    const { sx, sy, sw, sh } = cropRect(src, cfg);
-    ctx.drawImage(src.canvas, sx, sy, sw, sh, x, y, w, h);
+    const p = places[i];
+    if (p.dw) {
+      ctx.drawImage(src.canvas, p.sx * src.width, p.sy * src.height, p.sw * src.width, p.sh * src.height,
+        x + p.dx * pxPerMM, y + p.dy * pxPerMM, p.dw * pxPerMM, p.dh * pxPerMM);
+    }
     drawBorders(ctx, x, y, w, h, cfg.borderStyle, cfg.borderWidth, cfg.borderColor, pxPerMM / MM_TO_PT);
 
     if (cfg.pageNumEnabled) {

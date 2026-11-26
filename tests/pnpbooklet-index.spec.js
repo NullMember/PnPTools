@@ -154,6 +154,46 @@ test('grid prints fronts and backs on the two sides of one sheet', async ({ page
   expect((text.match(/\/Type \/Page\b/g) || []).length).toBe(2);
 });
 
+// Colour of the preview at a point given in mm from the first cell's top-left.
+function previewColourAt(page, xMm, yMm) {
+  return page.evaluate(([xMm, yMm]) => {
+    const c = document.querySelector('.preview-page canvas');
+    const cfg = readConfig();
+    const geo = gridGeometry(cfg);
+    const k = c.width / cfg.sheetW;
+    const [r, g, b] = c.getContext('2d').getImageData(Math.round((geo.cellX(0) + xMm) * k), Math.round((geo.cellY(0) + yMm) * k), 1, 1).data;
+    return [r, g, b];
+  }, [xMm, yMm]);
+}
+const WHITE = [255, 255, 255];
+
+test('pages keep their proportions unless stretched', async ({ page }) => {
+  await setNumber(page, 'pageH', 148); // square cells for 63×88 pages
+  await page.setInputFiles('#fileInput', await makePdf(page, 2));
+  await expect(sideLabel(page)).toContainText('1 of 1');
+  // Fit: the page is narrower than the cell, so its sides stay blank.
+  await expect.poll(() => previewColourAt(page, 5, 74)).toEqual(WHITE);
+  expect(await previewColourAt(page, 74, 74)).not.toEqual(WHITE);
+
+  await page.selectOption('#scaleMode', 'stretch');
+  await expect.poll(() => previewColourAt(page, 5, 74)).not.toEqual(WHITE);
+
+  await page.selectOption('#scaleMode', 'fill');
+  await expect.poll(() => previewColourAt(page, 5, 74)).not.toEqual(WHITE);
+  expect(await previewColourAt(page, 74, 1)).not.toEqual(WHITE);
+});
+
+test('the page size can be matched to the source pages', async ({ page }) => {
+  await page.setInputFiles('#fileInput', await makePdf(page, 2));
+  await expect(thumbs(page)).toHaveCount(2);
+  await page.click('#matchPageBtn');
+  // 63×88 pages, two across A4 landscape: as wide as half the sheet.
+  await expect(page.locator('#pageW')).toHaveValue('148.5');
+  const h = parseFloat(await page.locator('#pageH').inputValue());
+  expect(h).toBeCloseTo(148.5 * 88 / 63, 0);
+  await expect(page.locator('#pagePreset')).not.toHaveValue('a5');
+});
+
 test('pages use paper sizes, and card sheets go to Layout', async ({ page }) => {
   await expect(page.locator('#pagePreset')).toHaveValue('a5');
   await expect(page.locator('#pagePreset option', { hasText: 'Poker' })).toHaveCount(0);

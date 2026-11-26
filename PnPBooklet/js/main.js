@@ -37,6 +37,23 @@ document.getElementById('fitGridBtn').addEventListener('click', () => {
   schedulePreview();
 });
 
+// Largest page with the first source page's shape that the layout fits.
+document.getElementById('matchPageBtn').addEventListener('click', () => {
+  if (!state.pages.length) {
+    PnP.toast('Add pages first: the size is taken from the first page.');
+    return;
+  }
+  const { w, h } = pageSizeFromSource(readConfig(), state.pages[0]);
+  const pageW = document.getElementById('pageW');
+  const pageH = document.getElementById('pageH');
+  pageW.value = w;
+  pageH.value = h;
+  for (const el of [pageW, pageH]) {
+    el.dispatchEvent(new Event('input', { bubbles: true })); // the preset follows
+    el.dispatchEvent(new Event('change', { bubbles: true })); // saved
+  }
+});
+
 PnP.init({
   tool: 'PnPBooklet',
   offlineFiles: [pdfjsLib.GlobalWorkerOptions.workerSrc],

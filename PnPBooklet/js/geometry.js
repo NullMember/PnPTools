@@ -27,6 +27,7 @@ function readConfig() {
     cropBottom: f('cropBottom'),
     cropLeft: f('cropLeft'),
     cropRight: f('cropRight'),
+    scaleMode: v('scaleMode'),
     pageNumEnabled: v('pageNumEnabled') === 'on',
     pageNumPos: v('pageNumPos'),
     pageNumSize: f('pageNumSize'),
@@ -246,16 +247,92 @@ function pageSource(pg, widthPx) {
   return entry;
 }
 
-// Crop rectangle (source pixels) for a page drawn into a cell of the given size.
-function cropRect(src, cfg) {
-  const origW = cfg.pageW + cfg.cropLeft + cfg.cropRight;
-  const origH = cfg.pageH + cfg.cropTop + cfg.cropBottom;
+// A page's shape as drawn (its rotation applied): { aspect, wMm, hMm }, the
+// mm size null when the file doesn't record it (PDFs always do; images do
+// when they carry a PnPTools size note).
+function pageInfo(pg) {
+  const rotation = pg.rotation || 0;
+  if (pg.pdfPage) {
+    const vp = pg.pdfPage.getViewport({ scale: 1, rotation: (pg.pdfPage.rotate + rotation) % 360 });
+    return { aspect: vp.width / vp.height, wMm: (vp.width * 25.4) / 72, hMm: (vp.height * 25.4) / 72 };
+  }
+  const quarter = rotation % 180 !== 0;
+  const w = quarter ? pg.canvas.height : pg.canvas.width;
+  const h = quarter ? pg.canvas.width : pg.canvas.height;
+  const mm = pg.sizeMm && (quarter ? { w: pg.sizeMm.h, h: pg.sizeMm.w } : pg.sizeMm);
+  return { aspect: w / h, wMm: mm ? mm.w : null, hMm: mm ? mm.h : null };
+}
+
+// The source's size in mm for cropping: its recorded size, else what the
+// crop and page size imply (stretch), keeping its proportions otherwise.
+function sourceMm(info, cfg) {
+  if (info.wMm) return { w: info.wMm, h: info.hMm };
+  const w = cfg.pageW + cfg.cropLeft + cfg.cropRight;
+  return { w, h: cfg.scaleMode === 'stretch' ? cfg.pageH + cfg.cropTop + cfg.cropBottom : w / info.aspect };
+}
+
+// Proportions (w/h) of a page after its crop.
+function croppedAspect(info, cfg) {
+  const src = sourceMm(info, cfg);
+  const w = Math.max(0.01, src.w - cfg.cropLeft - cfg.cropRight);
+  const h = Math.max(0.01, src.h - cfg.cropTop - cfg.cropBottom);
+  return w / h;
+}
+
+// Where a page goes in its cell. Returns the part of the source drawn, as
+// fractions of the whole (rotated) source { sx, sy, sw, sh }; where it goes,
+// in mm from the cell's top-left { dx, dy, dw, dh } (dw 0: nothing shows);
+// and fullWmm, the width the whole source prints at (to render it sharp).
+// Scale: stretch fills the cell, fit keeps the proportions inside it, fill
+// keeps them and covers the cell, trimming what overflows.
+function placePage(info, cfg) {
+  const { pageW, pageH } = cfg;
+  const src = sourceMm(info, cfg);
+  const sx = Math.min(Math.max(cfg.cropLeft / src.w, 0), 0.99);
+  const sy = Math.min(Math.max(cfg.cropTop / src.h, 0), 0.99);
+  const sw = Math.max(0.01, 1 - sx - cfg.cropRight / src.w);
+  const sh = Math.max(0.01, 1 - sy - cfg.cropBottom / src.h);
+  const box = { x: 0, y: 0, w: pageW, h: pageH };
+  const ratio = (sw * src.w) / (sh * src.h);
+  let dw = box.w, dh = box.h;
+  if (cfg.scaleMode === 'fit' || cfg.scaleMode === 'fill') {
+    const boxIsWider = box.w / box.h > ratio;
+    if (boxIsWider === (cfg.scaleMode === 'fit')) { dh = box.h; dw = box.h * ratio; }
+    else { dw = box.w; dh = box.w / ratio; }
+  }
+  const placed = { sx, sy, sw, sh, dx: box.x + (box.w - dw) / 2, dy: box.y + (box.h - dh) / 2, dw, dh };
+  return { ...clipPlaced(placed, box), fullWmm: dw / sw };
+}
+
+// Trim a placement to a rectangle (mm in the cell), trimming its source too.
+function clipPlaced(p, r) {
+  const kx = p.sw / p.dw, ky = p.sh / p.dh;
+  const x0 = Math.max(p.dx, r.x), x1 = Math.min(p.dx + p.dw, r.x + r.w);
+  const y0 = Math.max(p.dy, r.y), y1 = Math.min(p.dy + p.dh, r.y + r.h);
+  if (x1 - x0 < 1e-6 || y1 - y0 < 1e-6) return { ...p, dw: 0, dh: 0 };
   return {
-    sx: (cfg.cropLeft / origW) * src.width,
-    sy: (cfg.cropTop / origH) * src.height,
-    sw: (cfg.pageW / origW) * src.width,
-    sh: (cfg.pageH / origH) * src.height,
+    sx: p.sx + (x0 - p.dx) * kx, sw: (x1 - x0) * kx, dx: x0, dw: x1 - x0,
+    sy: p.sy + (y0 - p.dy) * ky, sh: (y1 - y0) * ky, dy: y0, dh: y1 - y0,
   };
+}
+
+// The largest page with the first page's (cropped) proportions that the
+// current layout fits on the sheet.
+function pageSizeFromSource(cfg, pg) {
+  const aspect = croppedAspect(pageInfo(pg), cfg);
+  let availW, availH;
+  if (cfg.mode === 'saddle') {
+    availW = cfg.sheetW / 2;
+    availH = cfg.sheetH;
+  } else {
+    const cols = Math.max(1, parseInt(document.getElementById('cols').value) || 1);
+    const rows = Math.max(1, parseInt(document.getElementById('rows').value) || 1);
+    availW = (cfg.sheetW - (cols - 1) * cfg.colGap) / cols;
+    availH = (cfg.sheetH - (rows - 1) * cfg.rowGap) / rows;
+  }
+  const w = Math.min(availW, availH * aspect);
+  const round = (v) => Math.floor(v * 10) / 10;
+  return { w: round(w), h: round(w / aspect) };
 }
 
 // Shared draw borders utility

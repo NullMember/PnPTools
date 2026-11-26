@@ -72,6 +72,10 @@ async function loadPDF(file, src) {
 }
 
 async function loadImage(file, src) {
+  // A recorded size (CardCrop, Bleed, the library) gives the page's mm size.
+  const notes = await PnP.readSizeNotes(file);
+  const bleed = notes.bleedMm || 0;
+  const sizeMm = notes.widthMm && notes.heightMm ? { w: notes.widthMm + 2 * bleed, h: notes.heightMm + 2 * bleed } : null;
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -80,7 +84,7 @@ async function loadImage(file, src) {
       canvas.height = img.naturalHeight;
       const ctx = canvas.getContext('2d');
       ctx.drawImage(img, 0, 0);
-      state.pages.push({ canvas, thumb: scaledCanvas(canvas, THUMB_MAX_PX), src, pageNo: 0, rotation: 0 });
+      state.pages.push({ canvas, thumb: scaledCanvas(canvas, THUMB_MAX_PX), src, pageNo: 0, rotation: 0, sizeMm });
       URL.revokeObjectURL(img.src);
       resolve();
     };
