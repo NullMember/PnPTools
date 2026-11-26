@@ -61,7 +61,7 @@ async function loadFace(file) {
     const bleedMm = bleedNote !== null && Number.isFinite(parseFloat(bleedNote)) ? parseFloat(bleedNote) : null;
     // sizeMm: the piece's size (without bleed) the file records, if any.
     const sizeMm = notes.widthMm && notes.heightMm ? { w: notes.widthMm, h: notes.heightMm } : null;
-    const face = { file, full: canvas, dpi: dpi || null, bleedMm, sizeMm, preview: scaledCopy(canvas, 400) };
+    const face = { file, full: canvas, naturalW: img.naturalWidth, naturalH: img.naturalHeight, dpi: dpi || null, bleedMm, sizeMm, preview: scaledCopy(canvas, 400) };
     setFaceInset(face, 0);
     return face;
 }

@@ -107,6 +107,24 @@ test.describe('image PDFs keep the image quality', () => {
     expect(images[0].data.equals(Buffer.from(jpeg))).toBe(true);
   });
 
+  test('Layout: a JPEG card goes into the sheet PDF byte for byte', async ({ page }) => {
+    await page.goto('PnPLayout/index.html');
+    const jpeg = await page.evaluate(async () => {
+      const c = document.createElement('canvas');
+      c.width = 744; c.height = 1039; // 63 × 88 mm at 300 DPI
+      const g = c.getContext('2d');
+      g.fillStyle = '#36c'; g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = '#fff'; g.font = '200px sans-serif'; g.fillText('A', 300, 600);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+      return [...new Uint8Array(await blob.arrayBuffer())];
+    });
+    const bytes = Buffer.from(jpeg);
+    await page.setInputFiles('#imageInput', { name: 'Card.jpg', mimeType: 'image/jpeg', buffer: bytes });
+    await expect(page.locator('#status')).toContainText('1 piece(s) on 1 sheet(s)');
+    const pdf = await download(page, () => page.click('#downloadPdf'));
+    expect(fs.readFileSync(pdf.path).includes(bytes)).toBe(true);
+  });
+
   test('a PNG goes in lossless, transparency and all', async ({ page }) => {
     await page.goto('PnPBleed/index.html');
     const { rgba, pdf } = await page.evaluate(async () => {

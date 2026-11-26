@@ -194,8 +194,23 @@ async function buildPdf(layout, info, onProgress) {
         const key = face === piece.front ? `${piece.id}:f` : `${piece.id}:b`;
         if (!embedded.has(key)) {
             const comp = faceComposite(piece, face);
-            const blob = await PnP.canvasToBlob(comp.canvas, 'image/png');
-            embedded.set(key, { image: await pdf.embedPng(await blob.arrayBuffer()), extraMm: comp.extraMm });
+            // A JPEG card nothing was trimmed from goes in as it is; anything
+            // else as a lossless PNG of the (trimmed) image.
+            let image = null;
+            const file = face.file;
+            if (file && file.type === 'image/jpeg' && comp.canvas.width === face.naturalW && comp.canvas.height === face.naturalH) {
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                const info = PnP.jpegInfo(bytes);
+                if (info && info.orientation === 1 && (info.components === 1 || info.components === 3)) {
+                    image = await pdf.embedJpg(bytes);
+                    if (image.width !== face.naturalW || image.height !== face.naturalH) image = null;
+                }
+            }
+            if (!image) {
+                const blob = await PnP.canvasToBlob(comp.canvas, 'image/png');
+                image = await pdf.embedPng(await blob.arrayBuffer());
+            }
+            embedded.set(key, { image, extraMm: comp.extraMm });
         }
         return embedded.get(key);
     };
