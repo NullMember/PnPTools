@@ -2845,6 +2845,7 @@ ${content(([x, y]) => [x - m, y - m])}
         exportImages,
         exportPdf,
         imagesToPdf,
+        jpegInfo,
         pdfToImages,
         convertImage,
         canvasToBlob: (canvas, type = 'image/png', quality) => new Promise((resolve, reject) => {

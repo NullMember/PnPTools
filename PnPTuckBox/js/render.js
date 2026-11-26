@@ -83,6 +83,41 @@ function polyPath(points) {
     return p;
 }
 
+// A path the artwork code can draw on a canvas or into a PDF (see
+// PdfArtRecorder): it keeps its commands, and makes a Path2D when a canvas
+// needs one.
+class ArtPath {
+    constructor() { this.cmds = []; this._p2d = null; }
+    moveTo(x, y) { this.cmds.push(['M', x, y]); return this; }
+    lineTo(x, y) { this.cmds.push(['L', x, y]); return this; }
+    closePath() { this.cmds.push(['Z']); return this; }
+    rect(x, y, w, h) { this.cmds.push(['R', x, y, w, h]); return this; }
+    addPath(other) { this.cmds.push(...other.cmds); return this; }
+    toPath2D() {
+        if (!this._p2d) {
+            const p = new Path2D();
+            this.cmds.forEach(([c, ...a]) => {
+                if (c === 'M') p.moveTo(...a);
+                else if (c === 'L') p.lineTo(...a);
+                else if (c === 'Z') p.closePath();
+                else p.rect(...a);
+            });
+            this._p2d = p;
+        }
+        return this._p2d;
+    }
+}
+
+function artPolyPath(points) {
+    const p = new ArtPath();
+    points.forEach(([x, y], i) => (i ? p.lineTo(x, y) : p.moveTo(x, y)));
+    return p.closePath();
+}
+
+// Path drawing that works on a canvas and on a PdfArtRecorder.
+const canvasPath = (ctx, path) => (ctx.isPdf ? path : path.toPath2D());
+const clipTo = (ctx, path, rule) => (rule ? ctx.clip(canvasPath(ctx, path), rule) : ctx.clip(canvasPath(ctx, path)));
+
 // ---- Artwork ---------------------------------------------------------------------------
 
 function isWhite(hex) {
@@ -100,7 +135,7 @@ function drawPieceArt(ctx, piece, art, opts) {
         ctx.lineJoin = 'round';
         ctx.lineWidth = Math.max(0.01, 2 * opts.bleed);
         piece.cuts.forEach((loop) => {
-            const path = polyPath(loop);
+            const path = canvasPath(ctx, artPolyPath(loop));
             ctx.fill(path);
             if (opts.bleed > 0) ctx.stroke(path);
         });
@@ -113,41 +148,31 @@ function drawPieceArt(ctx, piece, art, opts) {
     const b = Math.max(0, opts.bleed);
 
     // Artwork inside its panel.
-    withArt.forEach(({ panel, a }) => drawPanelArt(ctx, panel, a, polyPath(panel.poly), b));
+    withArt.forEach(({ panel, a }) => drawPanelArt(ctx, panel, a, artPolyPath(panel.poly), b));
 
     // Artwork bleed: each panel's art continues past the cut line, but never
     // over another part of the piece (flaps keep the background). Corners go
     // first so that where two panels meet, the edge strips win.
     if (b > 0 && withArt.length) {
-        const outside = new Path2D();
-        outside.rect(-1e4, -1e4, 2e4, 2e4);
-        piece.cuts.forEach((loop) => outside.addPath(polyPath(loop)));
-        const grown = ({ x, y, w, h }) => {
-            const p = new Path2D();
-            p.rect(x - b, y - b, w + 2 * b, h + 2 * b);
-            return p;
-        };
-        const strips = ({ x, y, w, h }) => {
-            const p = new Path2D();
-            p.rect(x, y - b, w, h + 2 * b);
-            p.rect(x - b, y, w + 2 * b, h);
-            return p;
-        };
+        const outside = new ArtPath().rect(-1e4, -1e4, 2e4, 2e4);
+        piece.cuts.forEach((loop) => outside.addPath(artPolyPath(loop)));
+        const grown = ({ x, y, w, h }) => new ArtPath().rect(x - b, y - b, w + 2 * b, h + 2 * b);
+        const strips = ({ x, y, w, h }) => new ArtPath().rect(x, y - b, w, h + 2 * b).rect(x - b, y, w + 2 * b, h);
         [grown, strips].forEach((region) => withArt.forEach(({ panel, a }) => {
             ctx.save();
-            ctx.clip(outside, 'evenodd');
+            clipTo(ctx, outside, 'evenodd');
             drawPanelArt(ctx, panel, a, region(panel.box), b);
             ctx.restore();
         }));
     }
 }
 
-// One panel's art, clipped to `clip`, covering the panel box plus `bleed`.
+// One panel's art, clipped to `clip` (an ArtPath), covering the panel box plus `bleed`.
 function drawPanelArt(ctx, panel, a, clip, bleed) {
     const { x, y, w, h } = panel.box;
     const rot = ((panel.artRot || 0) + (a.rot || 0)) % 360;
     ctx.save();
-    ctx.clip(clip);
+    clipTo(ctx, clip);
     ctx.translate(x + w / 2, y + h / 2);
     ctx.rotate((rot * Math.PI) / 180);
     // In the rotated frame the target box is swapped for 90/270.
@@ -206,7 +231,9 @@ function drawFitted(ctx, img, tw, th, a = {}, bleed = 0) {
         if (gl > eps && gb > eps) ctx.drawImage(e.bl, xL, B - o, gl + o, gb + o);
         if (gr > eps && gb > eps) ctx.drawImage(e.br, R - o, B - o, gr + o, gb + o);
     }
-    ctx.drawImage(src, L, T, dw, dh);
+    // A PDF takes the whole original image, clipped to the crop.
+    if (ctx.isPdf) ctx.drawCroppedImage(img, a.crop, L, T, dw, dh);
+    else ctx.drawImage(src, L, T, dw, dh);
 }
 
 // The kept part of a cropped image, as its own canvas, so scaling and edge
@@ -348,15 +375,124 @@ function slotAt(page, xMm, yMm) {
 
 // ---- PDF ---------------------------------------------------------------------------------
 
+const hexRgb01 = (hex) => {
+    const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex) || [0, '00', '00', '00'];
+    return [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255];
+};
+
+// Stands in for a canvas 2D context while drawPieceArt draws (in page mm),
+// recording what it draws; emit() then writes that into a PDF page as vector
+// paths, clips and transforms, with every image embedded once at its own
+// resolution: JPEG files as they are, other images lossless.
+class PdfArtRecorder {
+    constructor() {
+        this.isPdf = true;
+        this.ops = [];
+        this.fillStyle = '#000000';
+        this.strokeStyle = '#000000';
+        this.lineWidth = 1;
+        this.lineJoin = 'miter';
+        this.stack = [];
+    }
+    save() {
+        this.stack.push([this.fillStyle, this.strokeStyle, this.lineWidth, this.lineJoin]);
+        this.ops.push(['q']);
+    }
+    restore() {
+        [this.fillStyle, this.strokeStyle, this.lineWidth, this.lineJoin] = this.stack.pop();
+        this.ops.push(['Q']);
+    }
+    translate(x, y) { this.ops.push(['cm', 1, 0, 0, 1, x, y]); }
+    rotate(a) { this.ops.push(['cm', Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0]); }
+    scale(x, y) { this.ops.push(['cm', x, 0, 0, y, 0, 0]); }
+    clip(path, rule) { this.ops.push(['clip', path, rule === 'evenodd']); }
+    fill(path) { this.ops.push(['fill', path, this.fillStyle]); }
+    stroke(path) { this.ops.push(['stroke', path, this.strokeStyle, this.lineWidth, this.lineJoin]); }
+    drawImage(source, x, y, w, h) { this.ops.push(['image', source, x, y, w, h]); }
+    drawCroppedImage(source, crop, x, y, w, h) {
+        if (!crop || (crop.x <= 0 && crop.y <= 0 && crop.w >= 1 && crop.h >= 1)) return this.drawImage(source, x, y, w, h);
+        // The whole image, placed so the crop lands on (x, y, w, h), clipped to it.
+        const fw = w / crop.w, fh = h / crop.h;
+        this.save();
+        this.clip(new ArtPath().rect(x, y, w, h));
+        this.drawImage(source, x - crop.x * fw, y - crop.y * fh, fw, fh);
+        this.restore();
+    }
+
+    // Write into a pdf-lib page of height pageH (pt). images: a Map shared by
+    // the document's pages (source -> Promise<PDFImage>); fileOf(img) is the
+    // file an <img> was loaded from.
+    async emit(pdf, page, pageH, images, fileOf) {
+        const L = PDFLib;
+        for (const op of this.ops) {
+            if (op[0] === 'image' && !images.has(op[1])) images.set(op[1], embedArtImage(pdf, op[1], fileOf(op[1])));
+        }
+        const names = new Map();
+        for (const op of this.ops) {
+            if (op[0] === 'image' && !names.has(op[1])) names.set(op[1], page.node.newXObject('Image', (await images.get(op[1])).ref));
+        }
+        const pathOps = (path) => path.cmds.map(([c, ...a]) => (
+            c === 'M' ? L.moveTo(...a) : c === 'L' ? L.lineTo(...a) : c === 'Z' ? L.closePath() : L.rectangle(...a)));
+        // mm with y down -> pt with y up
+        const out = [L.pushGraphicsState(), L.concatTransformationMatrix(MM_TO_PT, 0, 0, -MM_TO_PT, 0, pageH)];
+        for (const op of this.ops) {
+            switch (op[0]) {
+                case 'q': out.push(L.pushGraphicsState()); break;
+                case 'Q': out.push(L.popGraphicsState()); break;
+                case 'cm': out.push(L.concatTransformationMatrix(...op.slice(1))); break;
+                case 'clip': out.push(...pathOps(op[1]), op[2] ? L.clipEvenOdd() : L.clip(), L.endPath()); break;
+                case 'fill': out.push(L.setFillingRgbColor(...hexRgb01(op[2])), ...pathOps(op[1]), L.fill()); break;
+                case 'stroke':
+                    out.push(L.pushGraphicsState(), L.setStrokingRgbColor(...hexRgb01(op[2])), L.setLineWidth(op[3]),
+                        L.setLineJoin(op[4] === 'round' ? L.LineJoinStyle.Round : L.LineJoinStyle.Miter),
+                        ...pathOps(op[1]), L.stroke(), L.popGraphicsState());
+                    break;
+                case 'image': {
+                    const [, source, x, y, w, h] = op;
+                    // The image's unit square, its top at y (the y axis points down here).
+                    out.push(L.pushGraphicsState(), L.concatTransformationMatrix(w, 0, 0, -h, x, y + h), L.drawObject(names.get(source)), L.popGraphicsState());
+                    break;
+                }
+                default: break;
+            }
+        }
+        out.push(L.popGraphicsState());
+        page.pushOperators(...out);
+    }
+}
+
+// An artwork image (an <img> from a file, or a canvas such as an edge strip)
+// for the PDF. A JPEG file goes in as it is when it's upright greyscale or
+// RGB; a PNG file as it is; anything else as a lossless PNG of what's shown.
+async function embedArtImage(pdf, source, file) {
+    const w = source.naturalWidth || source.width, h = source.naturalHeight || source.height;
+    if (file) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        try {
+            const jpeg = PnP.jpegInfo(bytes);
+            let image = null;
+            if (jpeg && jpeg.orientation === 1 && (jpeg.components === 1 || jpeg.components === 3)) image = await pdf.embedJpg(bytes);
+            else if (file.type === 'image/png') image = await pdf.embedPng(bytes);
+            if (image && image.width === w && image.height === h) return image;
+        } catch (err) { /* drawn below */ }
+    }
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.getContext('2d').drawImage(source, 0, 0);
+    const png = await PnP.canvasToBlob(c, 'image/png');
+    return pdf.embedPng(await png.arrayBuffer());
+}
+
 async function buildPdf(pages, paper, art, opts, onProgress) {
     const pdf = await PDFLib.PDFDocument.create();
     const W = paper.w * MM_TO_PT;
     const H = paper.h * MM_TO_PT;
-    const lineColor = (() => {
-        const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(opts.lineColor);
-        return PDFLib.rgb(parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255);
-    })();
+    const lineColor = PDFLib.rgb(...hexRgb01(opts.lineColor));
     const hasArt = Object.keys(art).length > 0 || !isWhite(opts.bgColor);
+    const images = new Map();
+    const files = new Map(Object.values(art).map((a) => [a.img, a.file]));
+    const fileOf = (source) => files.get(source) || null;
 
     for (let i = 0; i < pages.length; i++) {
         onProgress && onProgress(`Building page ${i + 1} of ${pages.length}…`);
@@ -364,25 +500,15 @@ async function buildPdf(pages, paper, art, opts, onProgress) {
         const pagePath = (points) => points.map(([x, y], j) => `${j ? 'L' : 'M'}${(x * MM_TO_PT).toFixed(2)} ${(y * MM_TO_PT).toFixed(2)}`).join(' ');
 
         if (hasArt) {
-            // Artwork for the whole page as one image at the chosen resolution.
-            const k = opts.dpi / 25.4;
-            const c = document.createElement('canvas');
-            c.width = Math.round(paper.w * k);
-            c.height = Math.round(paper.h * k);
-            const ctx = c.getContext('2d');
-            ctx.fillStyle = '#fff';
-            ctx.fillRect(0, 0, c.width, c.height);
-            ctx.scale(k, k);
+            // The artwork as vector clips and transforms around the original images.
+            const rec = new PdfArtRecorder();
             pages[i].items.forEach((item) => {
-                ctx.save();
-                applyPieceTransform(ctx, item);
-                drawPieceArt(ctx, item.piece, art, opts);
-                ctx.restore();
+                rec.save();
+                applyPieceTransform(rec, item);
+                drawPieceArt(rec, item.piece, art, opts);
+                rec.restore();
             });
-            const blob = await PnP.canvasToBlob(c, 'image/jpeg', 0.92);
-            c.width = 0;
-            const img = await pdf.embedJpg(await blob.arrayBuffer());
-            page.drawImage(img, { x: 0, y: 0, width: W, height: H });
+            await rec.emit(pdf, page, H, images, fileOf);
         }
 
         pages[i].items.forEach((item) => {

@@ -275,6 +275,30 @@ test('removing an image from the library releases its memory', async ({ page }) 
   expect(await revokedUrls(page)).toContain(url);
 });
 
+test('the PDF keeps the artwork at its own resolution, JPEGs byte for byte', async ({ page }) => {
+  await page.goto('PnPTuckBox/index.html');
+  const jpeg = await page.evaluate(async () => {
+    const c = document.createElement('canvas');
+    c.width = 640; c.height = 480;
+    const g = c.getContext('2d');
+    g.fillStyle = '#c33'; g.fillRect(0, 0, 640, 480);
+    g.fillStyle = '#fff'; g.font = '120px sans-serif'; g.fillText('ART', 150, 280);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  });
+  const bytes = Buffer.from(jpeg);
+  await page.setInputFiles('#artInput', { name: 'art.jpg', mimeType: 'image/jpeg', buffer: bytes });
+  await expect(page.getByRole('button', { name: 'Edit (crop, zoom, move): Front' })).toBeVisible();
+  // Cropped, so the PDF clips the original rather than baking a crop.
+  await page.evaluate(() => { Object.assign(state.art.front, { crop: { x: 0.1, y: 0.1, w: 0.6, h: 0.8 } }); schedule(); });
+  const pdf = await download(page, () => page.click('#downloadPdf'));
+  const buf = require('node:fs').readFileSync(pdf.path);
+  expect(buf.includes(bytes)).toBe(true); // the JPEG, unchanged
+  // No page-sized picture: the largest image is the artwork itself.
+  const widths = [...buf.toString('latin1').matchAll(/\/Subtype \/Image[^>]*?\/Width (\d+)|\/Width (\d+)[^>]*?\/Subtype \/Image/g)].map((m) => +(m[1] || m[2]));
+  expect(Math.max(...widths)).toBe(640);
+});
+
 const frontArt = (page) => page.evaluate(() => JSON.parse(JSON.stringify(state.art.front)));
 const previewPixels = (page) => page.locator('#sheetGrid canvas').first().evaluate((c) => c.toDataURL());
 
@@ -351,9 +375,11 @@ test.describe('artwork editor', () => {
   test('double-clicking a panel in the sheet preview opens its editor', async ({ page }) => {
     await addArt(page);
     const canvas = page.locator('#sheetGrid canvas').first();
-    // Find the Front panel's centre on the preview through the page's own hit test.
-    const spot = await canvas.evaluate((cv) => {
+    // Find a point of the Front panel on the preview through the page's own
+    // hit test, once the preview is laid out (it renders after a short delay).
+    const findFront = () => canvas.evaluate((cv) => {
       const r = cv.getBoundingClientRect();
+      if (!state.pages.length || !r.width) return null;
       for (let y = 0; y < r.height; y += 6) {
         for (let x = 0; x < r.width; x += 6) {
           const k = r.width / paperSize().w;
@@ -362,7 +388,8 @@ test.describe('artwork editor', () => {
       }
       return null;
     });
-    expect(spot).not.toBeNull();
+    await expect.poll(findFront).not.toBeNull();
+    const spot = await findFront();
     await canvas.dblclick({ position: spot });
     await expect(page.locator('.art-editor #artEditorTitle')).toHaveText('Edit artwork: Front');
   });

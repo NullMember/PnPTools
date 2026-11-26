@@ -68,7 +68,6 @@ function readOptions() {
         printCut: $('printCut').checked,
         printFold: $('printFold').checked,
         lineColor: $('lineColor').value,
-        dpi: 300,
     };
 }
 
@@ -152,7 +151,7 @@ function resolvedArt() {
     const out = {};
     Object.entries(state.art).forEach(([slot, a]) => {
         const im = imageById(a.imageId);
-        if (im) out[slot] = { img: im.img, rot: a.rot, mode: a.mode, crop: a.crop, zoom: a.zoom, dx: a.dx, dy: a.dy };
+        if (im) out[slot] = { img: im.img, file: im.file, rot: a.rot, mode: a.mode, crop: a.crop, zoom: a.zoom, dx: a.dx, dy: a.dy };
     });
     return out;
 }
