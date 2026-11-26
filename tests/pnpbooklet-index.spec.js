@@ -267,6 +267,34 @@ test('creep moves the pages of inner sheets toward the spine', async ({ page }) 
   await expect.poll(() => page.evaluate(() => buildSides(readConfig(), state.pages.length)[4].cells.map((c) => c.shift))).toEqual([0, -0]);
 });
 
+test('fronts and backs download as two files for single-sided printers', async ({ page }) => {
+  await expect(page.locator('#duplexOutput')).toBeHidden(); // single-sided grid
+  await page.selectOption('#mode', 'saddle');
+  await page.selectOption('#duplexOutput', 'two-rev');
+  await page.setInputFiles('#fileInput', await makePdf(page, 12)); // 3 folded sheets
+  await expect(page.locator('.input-hint', { hasText: 'Print the fronts file' })).toBeVisible();
+
+  const files = [];
+  page.on('download', async (dl) => {
+    const file = test.info().outputPath(dl.suggestedFilename());
+    await dl.saveAs(file);
+    files.push({ name: dl.suggestedFilename(), path: file });
+  });
+  await page.click('#downloadBtn');
+  await expect.poll(() => files.length).toBe(2);
+  expect(files.map((f) => f.name).sort()).toEqual(['Rules_booklet_backs.pdf', 'Rules_booklet_fronts.pdf']);
+  for (const f of files) {
+    const text = fs.readFileSync(f.path, 'latin1');
+    expect((text.match(/\/Type \/Page\b/g) || []).length).toBe(3);
+  }
+  // The backs file holds the back sides, last sheet first.
+  const backs = await page.evaluate(() => {
+    const sides = buildSides(readConfig(), state.pages.length).filter((s) => s.face === 'back');
+    return sides.map((s) => s.cells.map((c) => c.page));
+  });
+  expect(backs).toEqual([[1, 10], [3, 8], [5, 6]]);
+});
+
 test('pages use paper sizes, and card sheets go to Layout', async ({ page }) => {
   await expect(page.locator('#pagePreset')).toHaveValue('a5');
   await expect(page.locator('#pagePreset option', { hasText: 'Poker' })).toHaveCount(0);

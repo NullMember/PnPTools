@@ -62,10 +62,33 @@ function drawPdfBorder(pdf, cfg, x_mm, y_mm) {
   pdf.setLineDashPattern([], 0);
 }
 
+// Front and back sides as two files, for printers that can't print
+// double-sided: print the fronts, turn the stack over and print the backs.
+function duplexOutput(cfg) {
+  const two = cfg.mode === 'saddle' || cfg.duplex !== 'off';
+  return two ? document.getElementById('duplexOutput').value : 'one';
+}
+
 async function buildPDF() {
   const cfg = readConfig();
-  const geo = gridGeometry(cfg);
   const sides = buildSides(cfg, state.pages.length);
+  const format = document.getElementById('exportFormat').value;
+  const kind = cfg.mode === 'saddle' ? 'booklet' : 'sheets';
+  const output = duplexOutput(cfg);
+  if (output === 'one') {
+    await PnP.exportPdf(await sidesToPdf(cfg, sides), format, PnP.outputName(state.sourceFiles, `${kind}.pdf`));
+    return;
+  }
+  const fronts = sides.filter((s) => s.face === 'front');
+  const backs = sides.filter((s) => s.face === 'back');
+  if (output === 'two-rev') backs.reverse();
+  await PnP.exportPdf(await sidesToPdf(cfg, fronts, 'fronts'), format, PnP.outputName(state.sourceFiles, `${kind}_fronts.pdf`));
+  await PnP.exportPdf(await sidesToPdf(cfg, backs, 'backs'), format, PnP.outputName(state.sourceFiles, `${kind}_backs.pdf`));
+}
+
+// A PDF with one page per sheet side.
+async function sidesToPdf(cfg, sides, what = 'PDF') {
+  const geo = gridGeometry(cfg);
   const outputDpi = parseFloat(document.getElementById('outputDpi').value) || 300;
   const usePng = document.getElementById('imageFormat').value === 'png';
 
@@ -74,7 +97,7 @@ async function buildPDF() {
   const pdf = new jsPDF({ orientation, unit: 'mm', format: [cfg.sheetW, cfg.sheetH] });
 
   for (let s = 0; s < sides.length; s++) {
-    loadingText.textContent = `Building PDF page ${s + 1}/${sides.length}...`;
+    loadingText.textContent = `Building ${what} page ${s + 1}/${sides.length}...`;
     if (s > 0) pdf.addPage([cfg.sheetW, cfg.sheetH], orientation);
 
     for (const cell of sides[s].cells) {
@@ -116,7 +139,5 @@ async function buildPDF() {
 
     await new Promise(r => setTimeout(r, 0));
   }
-
-  const kind = cfg.mode === 'saddle' ? 'booklet.pdf' : 'sheets.pdf';
-  await PnP.exportPdf(pdf.output('blob'), document.getElementById('exportFormat').value, PnP.outputName(state.sourceFiles, kind));
+  return pdf.output('blob');
 }

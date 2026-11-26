@@ -304,6 +304,14 @@
           <option value="jpeg">JPEG (a page per image)</option>
         </select>
       </div>
+      <div class="control-group" id="duplexOutputGroup">
+        <label for="duplexOutput">Double-sided printing <span class="help" tabindex="0" data-tip="Without a double-sided printer: download the fronts and the backs as two files. Print the fronts, put the stack back turned over, and print the backs. Whether the backs need reversing depends on how your printer stacks its output.">?</span></label>
+        <select id="duplexOutput">
+          <option value="one">One file (double-sided printer)</option>
+          <option value="two">Two files: fronts, then backs</option>
+          <option value="two-rev">Two files: fronts, then backs in reverse order</option>
+        </select>
+      </div>
       <div class="button-group">
         <button class="btn btn-success" id="downloadBtn" disabled>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>

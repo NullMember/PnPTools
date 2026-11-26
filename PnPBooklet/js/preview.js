@@ -24,6 +24,7 @@ function updateModeUI() {
   document.getElementById('gridPanel').hidden = saddle;
   document.getElementById('directionPanel').hidden = saddle;
   document.getElementById('bookletPanel').hidden = !saddle;
+  document.getElementById('duplexOutputGroup').hidden = !saddle && document.getElementById('duplex').value === 'off';
 }
 
 // PDF pages are rendered for each preview, so a newer preview can start
@@ -151,7 +152,9 @@ async function generatePreviewSheet() {
   if (cfg.mode === 'saddle' || cfg.duplex !== 'off') {
     const hint = document.createElement('div');
     hint.className = 'input-hint';
-    const flip = `Print double-sided, flipping on the ${flipEdge(cfg)} edge`;
+    const flip = duplexOutput(cfg) === 'one'
+      ? `Print double-sided, flipping on the ${flipEdge(cfg)} edge`
+      : 'Print the fronts file, put the stack back turned over left to right and print the backs file (try one sheet first)';
     if (cfg.mode === 'saddle') {
       const count = state.pages.length;
       const folded = bookletSheetCount(count);

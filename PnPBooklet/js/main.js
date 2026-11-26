@@ -79,4 +79,7 @@ PnP.init({
   hasUnsavedWork: () => state.pages.length > 0,
 });
 
+updateModeUI(); // settings are restored by now
+PnP.settings.onApply(updateModeUI); // and again when a project brings others
+
 PnP.handoff.receive((items) => handleFiles(PnP.itemsToFiles(items)));

@@ -181,8 +181,8 @@ function buildSides(cfg, pageCount) {
           { row, col: mirror(left), page: f.back[1], shift: -creep },
         );
       }
-      sides.push({ label: `Sheet ${sheet} · front`, cells: front });
-      sides.push({ label: `Sheet ${sheet} · back`, cells: back });
+      sides.push({ label: `Sheet ${sheet} · front`, face: 'front', cells: front });
+      sides.push({ label: `Sheet ${sheet} · back`, face: 'back', cells: back });
     }
     return sides;
   }
@@ -205,8 +205,8 @@ function buildSides(cfg, pageCount) {
         front.push({ row, col, page: pair[0] });
         if (pair[1] !== null) back.push({ row, col: mirror(col), page: pair[1] });
       });
-      sides.push({ label: `Sheet ${sheet} · front`, cells: front });
-      sides.push({ label: `Sheet ${sheet} · back`, cells: back });
+      sides.push({ label: `Sheet ${sheet} · front`, face: 'front', cells: front });
+      sides.push({ label: `Sheet ${sheet} · back`, face: 'back', cells: back });
     }
     return sides;
   }
