@@ -454,41 +454,105 @@
         return { w: (w / dpi) * 25.4, h: (h / dpi) * 25.4 };
     }
 
-    // A PDF with one image per page, each page the image's printed size.
-    // Images are embedded as JPEG (no library needed).
+    // A JPEG's colour components (1 grey, 3 RGB, 4 CMYK) and EXIF orientation
+    // (1 = upright), or null if the bytes aren't a JPEG we understand.
+    function jpegInfo(bytes) {
+        if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        let orientation = 1;
+        let p = 2;
+        while (p + 4 <= bytes.length) {
+            if (bytes[p] !== 0xff) return null;
+            const marker = bytes[p + 1];
+            if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) { p += 2; continue; }
+            const len = view.getUint16(p + 2);
+            // APP1 "Exif": find the Orientation tag (0x0112) in IFD0.
+            if (marker === 0xe1 && String.fromCharCode(...bytes.subarray(p + 4, p + 8)) === 'Exif') {
+                const tiff = p + 10;
+                const le = bytes[tiff] === 0x49;
+                const u16 = (o) => view.getUint16(o, le);
+                const ifd = tiff + view.getUint32(tiff + 4, le);
+                for (let i = 0, n = u16(ifd); i < n; i++) {
+                    const e = ifd + 2 + i * 12;
+                    if (u16(e) === 0x0112) orientation = u16(e + 8);
+                }
+            }
+            // Start of frame (baseline or progressive, not lossless/arithmetic).
+            if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+                return { components: bytes[p + 9], orientation };
+            }
+            if (marker === 0xda) return null; // scan before a frame header
+            p += 2 + len;
+        }
+        return null;
+    }
+
+    async function deflate(bytes) {
+        const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+
+    // A PDF with one image per page, each page the image's printed size, made
+    // without a library. JPEGs go in as they are (no re-compression); other
+    // images go in lossless (Flate), with their transparency as a soft mask.
     async function imagesToPdf(items) {
         const enc = new TextEncoder();
         const parts = [];
         const offsets = [];
         let length = 0;
         const add = (chunk) => { const bytes = typeof chunk === 'string' ? enc.encode(chunk) : chunk; parts.push(bytes); length += bytes.length; };
+        let next = 3; // 1 catalog, 2 page tree
+        const alloc = () => next++;
         const obj = (n, body) => { offsets[n] = length; add(`${n} 0 obj\n`); body(); add('\nendobj\n'); };
+        const streamObj = (n, dict, data) => obj(n, () => { add(`<< ${dict} /Length ${data.length} >>\nstream\n`); add(data); add('\nendstream'); });
         const pt = (mm) => +((mm / 25.4) * 72).toFixed(3);
 
         add('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
-        const pages = [];
+        const pageRefs = [];
         for (const it of items) {
-            const bmp = await decodeImage(it.blob);
+            const bmp = await decodeImage(it.blob); // upright, as it's shown
             const size = await printedSizeMm(it.blob, bmp.width, bmp.height);
-            const jpeg = new Uint8Array(await (await convertImage(it.blob, 'jpeg')).arrayBuffer());
-            pages.push({ w: pt(size.w), h: pt(size.h), px: [bmp.width, bmp.height], jpeg });
+            const page = alloc(), content = alloc(), image = alloc();
+            pageRefs.push(page);
+            const w = pt(size.w), h = pt(size.h);
+            const raw = new Uint8Array(await it.blob.arrayBuffer());
+            const jpeg = jpegInfo(raw);
+            if (jpeg && jpeg.orientation === 1 && (jpeg.components === 1 || jpeg.components === 3)) {
+                const space = jpeg.components === 1 ? '/DeviceGray' : '/DeviceRGB';
+                streamObj(image, `/Type /XObject /Subtype /Image /Width ${bmp.width} /Height ${bmp.height} /ColorSpace ${space} /BitsPerComponent 8 /Filter /DCTDecode`, raw);
+            } else {
+                const c = document.createElement('canvas');
+                c.width = bmp.width;
+                c.height = bmp.height;
+                const g = c.getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const rgba = g.getImageData(0, 0, c.width, c.height).data;
+                c.width = 0;
+                const pixels = bmp.width * bmp.height;
+                const rgb = new Uint8Array(pixels * 3);
+                const alpha = new Uint8Array(pixels);
+                let transparent = false;
+                for (let i = 0; i < pixels; i++) {
+                    rgb[i * 3] = rgba[i * 4];
+                    rgb[i * 3 + 1] = rgba[i * 4 + 1];
+                    rgb[i * 3 + 2] = rgba[i * 4 + 2];
+                    alpha[i] = rgba[i * 4 + 3];
+                    if (alpha[i] !== 255) transparent = true;
+                }
+                let smask = '';
+                if (transparent) {
+                    const mask = alloc();
+                    streamObj(mask, `/Type /XObject /Subtype /Image /Width ${bmp.width} /Height ${bmp.height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode`, await deflate(alpha));
+                    smask = ` /SMask ${mask} 0 R`;
+                }
+                streamObj(image, `/Type /XObject /Subtype /Image /Width ${bmp.width} /Height ${bmp.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode${smask}`, await deflate(rgb));
+            }
+            obj(page, () => add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im0 ${image} 0 R >> >> /Contents ${content} 0 R >>`));
+            streamObj(content, '', enc.encode(`q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`));
         }
-        const n = pages.length;
-        // Objects: 1 catalog, 2 pages, then per page: page, content, image.
         obj(1, () => add('<< /Type /Catalog /Pages 2 0 R >>'));
-        obj(2, () => add(`<< /Type /Pages /Count ${n} /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] >>`));
-        pages.forEach((p, i) => {
-            const page = 3 + i * 3, content = page + 1, image = page + 2;
-            obj(page, () => add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${p.w} ${p.h}] /Resources << /XObject << /Im0 ${image} 0 R >> >> /Contents ${content} 0 R >>`));
-            const draw = `q ${p.w} 0 0 ${p.h} 0 0 cm /Im0 Do Q`;
-            obj(content, () => { add(`<< /Length ${draw.length} >>\nstream\n`); add(draw); add('\nendstream'); });
-            obj(image, () => {
-                add(`<< /Type /XObject /Subtype /Image /Width ${p.px[0]} /Height ${p.px[1]} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>\nstream\n`);
-                add(p.jpeg);
-                add('\nendstream');
-            });
-        });
-        const count = 3 + n * 3;
+        obj(2, () => add(`<< /Type /Pages /Count ${pageRefs.length} /Kids [${pageRefs.map((r) => `${r} 0 R`).join(' ')}] >>`));
+        const count = next;
         const xref = length;
         add(`xref\n0 ${count}\n0000000000 65535 f \n`);
         for (let i = 1; i < count; i++) add(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
