@@ -18,6 +18,7 @@ function readConfig() {
     pair: 1, // pages kept together (no gap between them): 2 for booklet spreads
     direction: saddle ? 'lr-tb' : v('direction'),
     duplex: mode === 'grid' ? v('duplex') : 'off',
+    pageOrder: mode === 'grid' ? v('pageOrder') : 'sheet',
     sigPages: saddle ? Math.max(0, parseInt(v('sigPages')) || 0) : 0,
     creep: saddle ? Math.max(0, f('creep')) : 0,
     gutter: mode === 'zine' ? 0 : Math.max(0, f('gutter')),
@@ -211,6 +212,14 @@ function buildSides(cfg, pageCount) {
   }
   const order = getCellOrder(cfg.rows, cfg.cols, cfg.direction);
   const perSheet = order.length;
+  // Which page (or front/back pair) goes in cell i of sheet s. Cut and stack:
+  // each cell position holds a run of consecutive pages through the sheets,
+  // so once the printed stack is cut, each pile is in order and the piles
+  // stack in cell order.
+  const itemAt = (count, s, i) => {
+    const sheets = Math.ceil(count / perSheet);
+    return cfg.pageOrder === 'stack' ? i * sheets + s : s * perSheet + i;
+  };
   if (cfg.duplex === 'alternate' || cfg.duplex === 'halves') {
     // Pair each front page with its back page.
     const pairs = [];
@@ -220,10 +229,11 @@ function buildSides(cfg, pageCount) {
       const fronts = Math.ceil(pageCount / 2);
       for (let i = 0; i < fronts; i++) pairs.push([i, fronts + i < pageCount ? fronts + i : null]);
     }
-    for (let first = 0, sheet = 1; first < pairs.length; first += perSheet, sheet++) {
+    const sheets = Math.ceil(pairs.length / perSheet);
+    for (let s = 0, sheet = 1; s < sheets; s++, sheet++) {
       const front = [], back = [];
       order.forEach(([row, col], i) => {
-        const pair = pairs[first + i];
+        const pair = pairs[itemAt(pairs.length, s, i)];
         if (!pair) return;
         // Bound on the left of the front, so on the right of the back.
         front.push({ row, col, page: pair[0], spine: 'left' });
@@ -238,7 +248,7 @@ function buildSides(cfg, pageCount) {
   for (let s = 0; s < count; s++) {
     const cells = [];
     order.forEach(([row, col], i) => {
-      const page = s * perSheet + i;
+      const page = itemAt(pageCount, s, i);
       if (page < pageCount) cells.push({ row, col, page, spine: 'left' });
     });
     sides.push({ label: `Sheet ${s + 1}`, cells });

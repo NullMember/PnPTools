@@ -352,6 +352,18 @@ test('the gutter leaves room on the binding side of every page', async ({ page }
   await expect.poll(() => placements(page)).toEqual([[[0, 0, 138], [1, 10, 138]], [[0, 0, 138], [1, 10, 138]]]);
 });
 
+test('cut and stack orders pages so the cut piles stack in order', async ({ page }) => {
+  await page.selectOption('#pageOrder', 'stack');
+  await page.setInputFiles('#fileInput', await makePdf(page, 6));
+  await expect(sideLabel(page)).toContainText('1 of 3');
+  const pages = () => page.evaluate(() => buildSides(readConfig(), state.pages.length).map((s) => s.cells.map((c) => c.page)));
+  // Left pile: pages 1–3, right pile: pages 4–6.
+  expect(await pages()).toEqual([[0, 3], [1, 4], [2, 5]]);
+
+  await page.selectOption('#duplex', 'alternate'); // fronts and backs stay together
+  await expect.poll(pages).toEqual([[0, 4], [1, 5], [2], [3]]);
+});
+
 test('pages use paper sizes, and card sheets go to Layout', async ({ page }) => {
   await expect(page.locator('#pagePreset')).toHaveValue('a5');
   await expect(page.locator('#pagePreset option', { hasText: 'Poker' })).toHaveCount(0);
