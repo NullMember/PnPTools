@@ -244,14 +244,25 @@ function buildSides(cfg, pageCount) {
     }
     return sides;
   }
+  // Single-sided, or double-sided with independent pages: every side is
+  // filled in the same order. The grid is centred, so a back's cells line up
+  // with its front's.
+  const both = cfg.duplex === 'pages';
   const count = Math.ceil(pageCount / perSheet);
-  for (let s = 0; s < count; s++) {
+  const total = both ? count + (count % 2) : count; // a back for the last front
+  for (let s = 0; s < total; s++) {
     const cells = [];
+    const back = both && s % 2 === 1;
     order.forEach(([row, col], i) => {
       const page = itemAt(pageCount, s, i);
-      if (page < pageCount) cells.push({ row, col, page, spine: 'left' });
+      if (s < count && page < pageCount) cells.push({ row, col, page, spine: back ? 'right' : 'left' });
     });
-    sides.push({ label: `Sheet ${s + 1}`, cells });
+    if (both) {
+      const sheet = Math.floor(s / 2) + 1;
+      sides.push({ label: `Sheet ${sheet} · ${back ? 'back' : 'front'}`, face: back ? 'back' : 'front', cells });
+    } else {
+      sides.push({ label: `Sheet ${s + 1}`, cells });
+    }
   }
   return sides;
 }

@@ -168,6 +168,33 @@ test('grid prints fronts and backs on the two sides of one sheet', async ({ page
   expect((text.match(/\/Type \/Page\b/g) || []).length).toBe(2);
 });
 
+test('double-sided grid can fill the backs in the same order as the fronts', async ({ page }) => {
+  await setNumber(page, 'pageW', 60);
+  await setNumber(page, 'pageH', 60);
+  await setNumber(page, 'sheetW', 210); // portrait A4
+  await setNumber(page, 'sheetH', 297);
+  await page.click('#fitGridBtn');
+  await page.selectOption('#duplex', 'pages');
+  const perSide = await page.evaluate(() => { const c = readConfig(); return c.cols * c.rows; });
+  await page.setInputFiles('#fileInput', await makePdf(page, perSide + 2));
+  await expect(sideLabel(page)).toContainText('Sheet 1 · front · 1 of 2');
+  await expect(page.locator('.input-hint', { hasText: 'same order as the fronts' })).toBeVisible();
+
+  const [front, back] = await page.evaluate(() => {
+    const cfg = readConfig();
+    const geo = gridGeometry(cfg);
+    return buildSides(cfg, state.pages.length).map((s) => s.cells.map((c) => ({ page: c.page, x: geo.cellX(c.col), y: geo.cellY(c.row) })));
+  });
+  expect(front.map((c) => c.page)).toEqual([...Array(perSide).keys()]);
+  expect(back.map((c) => c.page)).toEqual([perSide, perSide + 1]);
+  // Left to right like the fronts, in the same grid cells.
+  back.forEach((bc, i) => expect(bc).toEqual({ ...front[i], page: perSide + i }));
+
+  const pdf = await download(page, () => page.click('#downloadBtn'));
+  const text = fs.readFileSync(pdf.path, 'latin1');
+  expect((text.match(/\/Type \/Page\b/g) || []).length).toBe(2);
+});
+
 // Colour of the preview at a point given in mm from the first cell's top-left.
 function previewColourAt(page, xMm, yMm) {
   return page.evaluate(([xMm, yMm]) => {

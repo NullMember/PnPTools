@@ -189,7 +189,9 @@ async function generatePreviewSheet() {
         : `${cut ? `${cut}, stack them in order (sheet 1 outermost)` : ''}, fold and staple`;
       hint.textContent = `${flip}${sigs > 1 ? cut : ''}${fold}.${blanks ? ` ${blanks} blank page(s) added.` : ''}`;
     } else {
-      hint.textContent = `${flip}. Each back prints behind its front.`;
+      hint.textContent = cfg.duplex === 'pages'
+        ? `${flip}. The backs carry the next pages, in the same order as the fronts, on the same grid.`
+        : `${flip}. Each back prints behind its front.`;
     }
     stack.appendChild(hint);
   }
