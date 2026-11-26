@@ -131,11 +131,18 @@ async function generatePreviewSheet() {
     warn.textContent = `The pages don't fit the sheet. Reduce the grid, gaps or page size${cfg.mode === 'grid' ? ', or use “Fit grid to sheet”' : ''}.`;
     stack.appendChild(warn);
   }
-  if (cfg.mode === 'saddle') {
+  if (cfg.mode === 'saddle' || cfg.duplex !== 'off') {
     const hint = document.createElement('div');
     hint.className = 'input-hint';
-    const blanks = Math.ceil(state.pages.length / 4) * 4 - state.pages.length;
-    hint.textContent = `Print double-sided (short edge), fold and staple.${blanks ? ` ${blanks} blank page(s) added.` : ''}`;
+    const flip = `Print double-sided, flipping on the ${flipEdge(cfg)} edge`;
+    if (cfg.mode === 'saddle') {
+      const folded = bookletSheetCount(state.pages.length);
+      const blanks = folded * 4 - state.pages.length;
+      const cut = cfg.cols > 2 || cfg.rows > 1 ? `, cut the ${folded} booklet sheets apart, stack them in order (sheet 1 outermost)` : '';
+      hint.textContent = `${flip}${cut}, fold and staple.${blanks ? ` ${blanks} blank page(s) added.` : ''}`;
+    } else {
+      hint.textContent = `${flip}. Each back prints behind its front.`;
+    }
     stack.appendChild(hint);
   }
 

@@ -74,6 +74,86 @@ test('exports a PDF with one page per sheet side', async ({ page }) => {
   expect((text.match(/\/Type \/Page\b/g) || []).length).toBe(3); // 6 pages, 2 per side
 });
 
+// Type a length into the visible (unit display) field of a mm input.
+async function setNumber(page, id, value) {
+  await page.fill(`#${id}__display`, String(value));
+  await page.locator(`#${id}__display`).dispatchEvent('change');
+}
+
+test('a booklet of small pages puts every booklet sheet on one printed sheet', async ({ page }) => {
+  await page.selectOption('#mode', 'saddle');
+  await setNumber(page, 'pageW', 60);
+  await setNumber(page, 'pageH', 60);
+  await page.setInputFiles('#fileInput', await makePdf(page, 9));
+  // 9 pages → 12 booklet pages → 3 folded sheets, all on one A4 landscape sheet.
+  await expect(sideLabel(page)).toContainText('Sheet 1 · front · 1 of 2');
+  await expect(page.locator('.input-hint', { hasText: 'cut the 3 booklet sheets apart' })).toBeVisible();
+  await expect(page.locator('.status.error')).toHaveCount(0);
+
+  // Every back page is printed behind the page it follows in the booklet.
+  const layout = await page.evaluate(() => {
+    const cfg = readConfig();
+    const geo = gridGeometry(cfg);
+    return buildSides(cfg, state.pages.length).map((s) => s.cells.map((c) => ({ page: c.page, x: geo.cellX(c.col), y: geo.cellY(c.row) })));
+  });
+  expect(layout).toHaveLength(2);
+  const [front, back] = layout;
+  expect(front).toHaveLength(6);
+  expect(back).toHaveLength(6);
+  const at = (cells, p) => cells.find((c) => c.page === p);
+  // (front page, the page on its back): 12 pages, so sheet 3 is 7|4 over 5|6.
+  for (const [f, b] of [[0, 1], [2, 3], [4, 5], [7, 6]]) {
+    const fc = at(front, f), bc = at(back, b);
+    expect(bc.y).toBeCloseTo(fc.y);
+    expect(bc.x).toBeCloseTo(297 - 60 - fc.x); // mirrored left to right
+  }
+  // The two pages of a spread touch, so the fold is between them.
+  const spread = [at(front, 0), front.find((c) => c.page === null && c.y === at(front, 0).y && Math.abs(c.x - at(front, 0).x) === 60)];
+  expect(spread[1]).toBeTruthy(); // page 12 (blank) sits next to page 1 on the cover
+
+  const pdf = await download(page, () => page.click('#downloadBtn'));
+  const text = fs.readFileSync(pdf.path, 'latin1');
+  expect((text.match(/\/Type \/Page\b/g) || []).length).toBe(2);
+});
+
+test('a big booklet keeps one spread to a sheet', async ({ page }) => {
+  await page.selectOption('#mode', 'saddle');
+  await page.setInputFiles('#fileInput', await makePdf(page, 8)); // A5 pages on A4
+  await expect(sideLabel(page)).toContainText('1 of 4');
+  await expect(page.locator('.input-hint', { hasText: 'flipping on the short edge, fold and staple' })).toBeVisible();
+});
+
+test('grid prints fronts and backs on the two sides of one sheet', async ({ page }) => {
+  await setNumber(page, 'pageW', 60);
+  await setNumber(page, 'pageH', 60);
+  await page.click('#fitGridBtn');
+  await page.selectOption('#duplex', 'alternate');
+  await page.setInputFiles('#fileInput', await makePdf(page, 6));
+  await expect(sideLabel(page)).toContainText('Sheet 1 · front · 1 of 2');
+  await expect(page.locator('.input-hint', { hasText: 'Each back prints behind its front' })).toBeVisible();
+
+  const sides = await page.evaluate(() => {
+    const cfg = readConfig();
+    const geo = gridGeometry(cfg);
+    return buildSides(cfg, state.pages.length).map((s) => s.cells.map((c) => ({ page: c.page, x: geo.cellX(c.col), y: geo.cellY(c.row) })));
+  });
+  const [front, back] = sides;
+  expect(front.map((c) => c.page)).toEqual([0, 2, 4]);
+  expect(back.map((c) => c.page)).toEqual([1, 3, 5]);
+  front.forEach((fc, i) => {
+    expect(back[i].y).toBeCloseTo(fc.y);
+    expect(back[i].x).toBeCloseTo(297 - 60 - fc.x);
+  });
+
+  // First half fronts, second half backs.
+  await page.selectOption('#duplex', 'halves');
+  await expect.poll(() => page.evaluate(() => buildSides(readConfig(), state.pages.length).map((s) => s.cells.map((c) => c.page)))).toEqual([[0, 1, 2], [3, 4, 5]]);
+
+  const pdf = await download(page, () => page.click('#downloadBtn'));
+  const text = fs.readFileSync(pdf.path, 'latin1');
+  expect((text.match(/\/Type \/Page\b/g) || []).length).toBe(2);
+});
+
 test('pages use paper sizes, and card sheets go to Layout', async ({ page }) => {
   await expect(page.locator('#pagePreset')).toHaveValue('a5');
   await expect(page.locator('#pagePreset option', { hasText: 'Poker' })).toHaveCount(0);

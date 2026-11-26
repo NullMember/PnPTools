@@ -80,7 +80,7 @@
 
       <!-- Mode -->
       <div class="panel">
-        <div class="panel-title">Layout Mode <span class="help" tabindex="0" data-tip="Booklet: print double-sided (flip on the short edge), fold in the middle and staple.">?</span></div>
+        <div class="panel-title">Layout Mode <span class="help" tabindex="0" data-tip="Booklet: print double-sided, fold in the middle and staple. Small pages put several booklet sheets on each printed sheet, to cut apart.">?</span></div>
         <div class="control-group">
           <select id="mode">
             <option value="grid">Grid (tile pages in order)</option>
@@ -103,6 +103,14 @@
           </div>
         </div>
         <button type="button" class="btn-secondary btn-small" id="fitGridBtn">Fit grid to sheet</button>
+        <div class="control-group">
+          <label for="duplex">Sides</label>
+          <select id="duplex">
+            <option value="off">Single-sided</option>
+            <option value="alternate">Double-sided: pages alternate front, back</option>
+            <option value="halves">Double-sided: first half fronts, second half backs</option>
+          </select>
+        </div>
       </div>
 
       <!-- Direction -->

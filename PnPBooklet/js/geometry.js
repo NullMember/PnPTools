@@ -7,16 +7,17 @@ function readConfig() {
   const f = (id) => parseFloat(v(id)) || 0;
   const mode = v('mode');
   const saddle = mode === 'saddle';
-  return {
+  const cfg = {
     mode,
     sheetW: f('sheetW'),
     sheetH: f('sheetH'),
     pageW: f('pageW'),
     pageH: f('pageH'),
-    // A saddle-stitch sheet side always holds two pages next to each other.
-    cols: saddle ? 2 : Math.max(1, parseInt(v('cols')) || 1),
-    rows: saddle ? 1 : Math.max(1, parseInt(v('rows')) || 1),
+    cols: Math.max(1, parseInt(v('cols')) || 1),
+    rows: Math.max(1, parseInt(v('rows')) || 1),
+    pair: 1, // pages kept together (no gap between them): 2 for booklet spreads
     direction: saddle ? 'lr-tb' : v('direction'),
+    duplex: saddle ? 'off' : v('duplex'),
     borderStyle: v('borderStyle'),
     borderWidth: f('borderWidth'),
     borderColor: v('borderColor'),
@@ -33,20 +34,49 @@ function readConfig() {
     pageNumColor: v('pageNumColor'),
     pageNumOffset: f('pageNumOffset'),
   };
+  if (saddle) {
+    // A booklet sheet side is a spread of two pages side by side. As many
+    // spreads as fit go on each printed sheet (cut apart after printing), and
+    // the grid shrinks to what the booklet needs so it stays centred.
+    const spreads = bookletSheetCount(state.pages.length);
+    const fit = (sheet, item, gap) => Math.max(1, Math.floor((sheet + gap) / (item + gap)));
+    const across = Math.min(fit(cfg.sheetW, 2 * cfg.pageW, cfg.colGap), spreads);
+    const down = Math.min(fit(cfg.sheetH, cfg.pageH, cfg.rowGap), Math.ceil(spreads / across));
+    cfg.pair = 2;
+    cfg.cols = 2 * across;
+    cfg.rows = down;
+  }
+  return cfg;
+}
+
+// Folded sheets in a saddle-stitch booklet of `pageCount` pages (4 pages each).
+function bookletSheetCount(pageCount) {
+  return Math.max(1, Math.ceil(pageCount / 4));
+}
+
+// Which printer duplex setting puts the backs where buildSides puts them:
+// backs are mirrored left-to-right, i.e. the sheet turns over its left/right edge.
+function flipEdge(cfg) {
+  return cfg.sheetW > cfg.sheetH ? 'short' : 'long';
 }
 
 // Grid position of every cell on a sheet side, in mm from the top-left.
+// Gaps go between groups of `pair` cells (single pages, or booklet spreads).
 function gridGeometry(cfg) {
-  const gridW = cfg.cols * cfg.pageW + (cfg.cols - 1) * cfg.colGap;
+  const pair = cfg.pair || 1;
+  const groups = Math.ceil(cfg.cols / pair);
+  const gridW = cfg.cols * cfg.pageW + (groups - 1) * cfg.colGap;
   const gridH = cfg.rows * cfg.pageH + (cfg.rows - 1) * cfg.rowGap;
+  const offsetX = (cfg.sheetW - gridW) / 2;
+  const offsetY = (cfg.sheetH - gridH) / 2;
   return {
     gridW,
     gridH,
-    offsetX: (cfg.sheetW - gridW) / 2,
-    offsetY: (cfg.sheetH - gridH) / 2,
+    offsetX,
+    offsetY,
     overflows: gridW > cfg.sheetW + 0.01 || gridH > cfg.sheetH + 0.01,
-    cellX: (col) => (cfg.sheetW - gridW) / 2 + col * (cfg.pageW + cfg.colGap),
-    cellY: (row) => (cfg.sheetH - gridH) / 2 + row * (cfg.pageH + cfg.rowGap),
+    cellX: (col) => offsetX + col * cfg.pageW + Math.floor(col / pair) * cfg.colGap,
+    cellY: (row) => offsetY + row * (cfg.pageH + cfg.rowGap),
   };
 }
 
@@ -58,25 +88,61 @@ function maxGridThatFits(cfg) {
 
 // Every printed side, in print order: [{ label, cells: [{ row, col, page }] }]
 // where page is an index into state.pages, or null for a blank.
+// Two-sided output puts a sheet's back right after its front, with every back
+// cell mirrored left-to-right so it lands behind its front (see flipEdge).
 function buildSides(cfg, pageCount) {
   const sides = [];
+  const mirror = (col) => cfg.cols - 1 - col;
   if (cfg.mode === 'saddle') {
-    const n = Math.ceil(pageCount / 4) * 4;
+    const n = bookletSheetCount(pageCount) * 4;
     const real = (i) => (i < pageCount ? i : null);
-    for (let s = 0; s < n / 4; s++) {
-      sides.push({ label: `Sheet ${s + 1} · front`, cells: [
-        { row: 0, col: 0, page: real(n - 1 - 2 * s) },
-        { row: 0, col: 1, page: real(2 * s) },
-      ] });
-      sides.push({ label: `Sheet ${s + 1} · back`, cells: [
-        { row: 0, col: 0, page: real(2 * s + 1) },
-        { row: 0, col: 1, page: real(n - 2 - 2 * s) },
-      ] });
+    const across = cfg.cols / 2;
+    const perSheet = across * cfg.rows;
+    const spreads = n / 4;
+    for (let first = 0, sheet = 1; first < spreads; first += perSheet, sheet++) {
+      const front = [], back = [];
+      for (let s = first; s < Math.min(first + perSheet, spreads); s++) {
+        const k = s - first;
+        const row = Math.floor(k / across);
+        const left = 2 * (k % across);
+        front.push(
+          { row, col: left, page: real(n - 1 - 2 * s) },
+          { row, col: left + 1, page: real(2 * s) },
+        );
+        back.push(
+          { row, col: mirror(left + 1), page: real(2 * s + 1) },
+          { row, col: mirror(left), page: real(n - 2 - 2 * s) },
+        );
+      }
+      sides.push({ label: `Sheet ${sheet} · front`, cells: front });
+      sides.push({ label: `Sheet ${sheet} · back`, cells: back });
     }
     return sides;
   }
   const order = getCellOrder(cfg.rows, cfg.cols, cfg.direction);
   const perSheet = order.length;
+  if (cfg.duplex === 'alternate' || cfg.duplex === 'halves') {
+    // Pair each front page with its back page.
+    const pairs = [];
+    if (cfg.duplex === 'alternate') {
+      for (let i = 0; i < pageCount; i += 2) pairs.push([i, i + 1 < pageCount ? i + 1 : null]);
+    } else {
+      const fronts = Math.ceil(pageCount / 2);
+      for (let i = 0; i < fronts; i++) pairs.push([i, fronts + i < pageCount ? fronts + i : null]);
+    }
+    for (let first = 0, sheet = 1; first < pairs.length; first += perSheet, sheet++) {
+      const front = [], back = [];
+      order.forEach(([row, col], i) => {
+        const pair = pairs[first + i];
+        if (!pair) return;
+        front.push({ row, col, page: pair[0] });
+        if (pair[1] !== null) back.push({ row, col: mirror(col), page: pair[1] });
+      });
+      sides.push({ label: `Sheet ${sheet} · front`, cells: front });
+      sides.push({ label: `Sheet ${sheet} · back`, cells: back });
+    }
+    return sides;
+  }
   const count = Math.ceil(pageCount / perSheet);
   for (let s = 0; s < count; s++) {
     const cells = [];
