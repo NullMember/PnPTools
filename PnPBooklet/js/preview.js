@@ -106,6 +106,18 @@ async function generatePreviewSheet() {
     }
   });
 
+  ctx.save();
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = Math.max(1, MARK_WIDTH * pxPerMM);
+  for (const l of markLines(cfg, geo)) {
+    ctx.setLineDash(l.fold ? [1 * pxPerMM, 1 * pxPerMM] : []);
+    ctx.beginPath();
+    ctx.moveTo(l.x1 * pxPerMM, l.y1 * pxPerMM);
+    ctx.lineTo(l.x2 * pxPerMM, l.y2 * pxPerMM);
+    ctx.stroke();
+  }
+  ctx.restore();
+
   // Show where the sheet ends when the grid spills over it.
   if (geo.overflows) {
     ctx.save();

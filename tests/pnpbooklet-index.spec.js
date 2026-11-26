@@ -194,6 +194,40 @@ test('the page size can be matched to the source pages', async ({ page }) => {
   await expect(page.locator('#pagePreset')).not.toHaveValue('a5');
 });
 
+// Colour of the preview at a point in mm on the sheet.
+function sheetColourAt(page, xMm, yMm) {
+  return page.evaluate(([xMm, yMm]) => {
+    const c = document.querySelector('.preview-page canvas');
+    const k = c.width / readConfig().sheetW;
+    const [r, g, b] = c.getContext('2d').getImageData(Math.floor(xMm * k), Math.floor(yMm * k), 1, 1).data;
+    return [r, g, b];
+  }, [xMm, yMm]);
+}
+
+test('cut and fold marks frame the booklet spreads', async ({ page }) => {
+  await page.selectOption('#mode', 'saddle');
+  await setNumber(page, 'pageW', 60);
+  await setNumber(page, 'pageH', 60);
+  await page.setInputFiles('#fileInput', await makePdf(page, 9));
+  await expect(sideLabel(page)).toContainText('1 of 2');
+  // A4 landscape, 2×2 spreads of 120×60: grid from x 28.5 to 268.5, y 45 to 165.
+  const foldX = 28.5 + 60, cutX = 28.5 + 120, markY = 45 - 3;
+  expect(await sheetColourAt(page, cutX, markY)).toEqual(WHITE);
+
+  await page.selectOption('#marks', 'on');
+  await expect.poll(() => sheetColourAt(page, cutX, markY)).not.toEqual(WHITE);
+  const lines = await page.evaluate(() => { const cfg = readConfig(); return markLines(cfg, gridGeometry(cfg)); });
+  expect(lines.filter((l) => !l.fold)).toHaveLength(12); // 3 cut lines each way, marked at both ends
+  const folds = lines.filter((l) => l.fold);
+  expect(folds).toHaveLength(4); // 2 spines, marked top and bottom
+  expect(folds.map((l) => l.x1).sort((a, b) => a - b)).toEqual([foldX, foldX, foldX + 120, foldX + 120]);
+  // The marks stay outside the pages.
+  expect(lines.every((l) => l.y2 <= 45 || l.y1 >= 165 || l.x2 <= 28.5 || l.x1 >= 268.5)).toBe(true);
+
+  const pdf = await download(page, () => page.click('#downloadBtn'));
+  expect(fs.readFileSync(pdf.path, 'latin1')).toMatch(/\[[\d.]+ [\d.]+\] 0\.? d/); // the dashed fold marks
+});
+
 test('pages use paper sizes, and card sheets go to Layout', async ({ page }) => {
   await expect(page.locator('#pagePreset')).toHaveValue('a5');
   await expect(page.locator('#pagePreset option', { hasText: 'Poker' })).toHaveCount(0);

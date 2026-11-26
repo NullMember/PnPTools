@@ -28,6 +28,7 @@ function readConfig() {
     cropLeft: f('cropLeft'),
     cropRight: f('cropRight'),
     scaleMode: v('scaleMode'),
+    marks: v('marks') === 'on',
     pageNumEnabled: v('pageNumEnabled') === 'on',
     pageNumPos: v('pageNumPos'),
     pageNumSize: f('pageNumSize'),
@@ -79,6 +80,38 @@ function gridGeometry(cfg) {
     cellX: (col) => offsetX + col * cfg.pageW + Math.floor(col / pair) * cfg.colGap,
     cellY: (row) => offsetY + row * (cfg.pageH + cfg.rowGap),
   };
+}
+
+// Cut and fold marks, in mm on the sheet: [{ x1, y1, x2, y2, fold }]. They
+// sit outside the grid, in line with every edge to cut (each page, or each
+// booklet spread) and, dashed, with every booklet spine to fold.
+const MARK_GAP = 1.5; // mm between the grid and a mark
+const MARK_LEN = 5;
+const MARK_WIDTH = 0.2; // line width, mm
+function markLines(cfg, geo) {
+  if (!cfg.marks) return [];
+  const lines = [];
+  const top = geo.offsetY, bottom = geo.offsetY + geo.gridH;
+  const left = geo.offsetX, right = geo.offsetX + geo.gridW;
+  const vertical = (x, fold) => lines.push(
+    { x1: x, y1: top - MARK_GAP - MARK_LEN, x2: x, y2: top - MARK_GAP, fold },
+    { x1: x, y1: bottom + MARK_GAP, x2: x, y2: bottom + MARK_GAP + MARK_LEN, fold },
+  );
+  const horizontal = (y) => lines.push(
+    { x1: left - MARK_GAP - MARK_LEN, y1: y, x2: left - MARK_GAP, y2: y, fold: false },
+    { x1: right + MARK_GAP, y1: y, x2: right + MARK_GAP + MARK_LEN, y2: y, fold: false },
+  );
+  const unique = (values) => [...new Map(values.map((v) => [v.toFixed(3), v])).values()];
+  const pair = cfg.pair || 1;
+  const xs = [], ys = [];
+  for (let c = 0; c < cfg.cols; c += pair) xs.push(geo.cellX(c), geo.cellX(c) + pair * cfg.pageW);
+  for (let r = 0; r < cfg.rows; r++) ys.push(geo.cellY(r), geo.cellY(r) + cfg.pageH);
+  unique(xs).forEach((x) => vertical(x, false));
+  unique(ys).forEach(horizontal);
+  if (cfg.mode === 'saddle') {
+    for (let c = 0; c < cfg.cols; c += 2) vertical(geo.cellX(c) + cfg.pageW, true);
+  }
+  return lines;
 }
 
 // Largest cols × rows of the current page size that fit on the sheet.

@@ -102,6 +102,17 @@ async function buildPDF() {
       drawPdfBorder(pdf, cfg, x_mm, y_mm);
     }
 
+    const marks = markLines(cfg, geo);
+    if (marks.length) {
+      pdf.setDrawColor('#000000');
+      pdf.setLineWidth(MARK_WIDTH);
+      for (const l of marks) {
+        pdf.setLineDashPattern(l.fold ? [1, 1] : [], 0);
+        pdf.line(l.x1, l.y1, l.x2, l.y2);
+      }
+      pdf.setLineDashPattern([], 0);
+    }
+
     await new Promise(r => setTimeout(r, 0));
   }
 
