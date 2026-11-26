@@ -295,6 +295,37 @@ test('fronts and backs download as two files for single-sided printers', async (
   expect(backs).toEqual([[1, 10], [3, 8], [5, 6]]);
 });
 
+test('a mini-zine puts 8 pages on one sheet, the top row upside down', async ({ page }) => {
+  await page.selectOption('#mode', 'zine');
+  await expect(page.locator('#pagePanel')).toBeHidden();
+  await expect(page.locator('#gridPanel')).toBeHidden();
+  await page.selectOption('#pageNumEnabled', 'on');
+  await page.selectOption('#marks', 'on');
+  await page.setInputFiles('#fileInput', await makePdf(page, 8));
+  await expect(sideLabel(page)).toContainText('Zine 1 · 1 of 1');
+  await expect(page.locator('.input-hint', { hasText: 'cut the fold between the middle two pages (the marked line)' })).toBeVisible();
+
+  const cells = await page.evaluate(() => buildSides(readConfig(), state.pages.length)[0].cells.map((c) => [c.row, c.col, c.page, c.rot || 0]));
+  expect(cells).toEqual([
+    [0, 0, 4, 180], [0, 1, 3, 180], [0, 2, 2, 180], [0, 3, 1, 180],
+    [1, 0, 5, 0], [1, 1, 6, 0], [1, 2, 7, 0], [1, 3, 0, 0],
+  ]);
+  // Pages fill the sheet: an eighth of A4 landscape each.
+  const cfg = await page.evaluate(() => { const c = readConfig(); return [c.pageW, c.pageH]; });
+  expect(cfg).toEqual([297 / 4, 105]);
+  // The cut runs between the middle pages, along the long fold.
+  const marks = await page.evaluate(() => { const c = readConfig(); return markLines(c, gridGeometry(c)); });
+  expect(marks).toEqual([{ x1: 297 / 4, y1: 105, x2: 297 * 3 / 4, y2: 105, fold: false }]);
+  // Page 5 (green 100) is drawn top left.
+  const [r, g, b] = await sheetColourAt(page, 297 / 8, 52);
+  expect(Math.abs(g - 100)).toBeLessThan(6);
+
+  const pdf = await download(page, () => page.click('#downloadBtn'));
+  expect(pdf.name).toBe('Rules_zine.pdf');
+  const text = fs.readFileSync(pdf.path, 'latin1');
+  expect((text.match(/\/Type \/Page\b/g) || []).length).toBe(1);
+});
+
 test('pages use paper sizes, and card sheets go to Layout', async ({ page }) => {
   await expect(page.locator('#pagePreset')).toHaveValue('a5');
   await expect(page.locator('#pagePreset option', { hasText: 'Poker' })).toHaveCount(0);

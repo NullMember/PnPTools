@@ -17,7 +17,7 @@ function readConfig() {
     rows: Math.max(1, parseInt(v('rows')) || 1),
     pair: 1, // pages kept together (no gap between them): 2 for booklet spreads
     direction: saddle ? 'lr-tb' : v('direction'),
-    duplex: saddle ? 'off' : v('duplex'),
+    duplex: mode === 'grid' ? v('duplex') : 'off',
     sigPages: saddle ? Math.max(0, parseInt(v('sigPages')) || 0) : 0,
     creep: saddle ? Math.max(0, f('creep')) : 0,
     borderStyle: v('borderStyle'),
@@ -38,6 +38,10 @@ function readConfig() {
     pageNumColor: v('pageNumColor'),
     pageNumOffset: f('pageNumOffset'),
   };
+  if (mode === 'zine') {
+    // Eight pages, 4 × 2, filling the sheet.
+    Object.assign(cfg, { cols: 4, rows: 2, pageW: cfg.sheetW / 4, pageH: cfg.sheetH / 2, colGap: 0, rowGap: 0, duplex: 'off', direction: 'lr-tb' });
+  }
   if (saddle) {
     // A booklet sheet side is a spread of two pages side by side. As many
     // spreads as fit go on each printed sheet (cut apart after printing), and
@@ -121,6 +125,11 @@ const MARK_LEN = 5;
 const MARK_WIDTH = 0.2; // line width, mm
 function markLines(cfg, geo) {
   if (!cfg.marks) return [];
+  if (cfg.mode === 'zine') {
+    // The one cut: along the long fold, between the middle two pages.
+    const y = geo.cellY(1);
+    return [{ x1: geo.cellX(1), y1: y, x2: geo.cellX(3), y2: y, fold: false }];
+  }
   const lines = [];
   const top = geo.offsetY, bottom = geo.offsetY + geo.gridH;
   const left = geo.offsetX, right = geo.offsetX + geo.gridW;
@@ -183,6 +192,19 @@ function buildSides(cfg, pageCount) {
       }
       sides.push({ label: `Sheet ${sheet} · front`, face: 'front', cells: front });
       sides.push({ label: `Sheet ${sheet} · back`, face: 'back', cells: back });
+    }
+    return sides;
+  }
+  if (cfg.mode === 'zine') {
+    // The classic one-sheet zine: the top row upside down, so that folded
+    // the long way it reads back cover 8 behind 7, 2 behind cover 1, …
+    const top = [4, 3, 2, 1], bottom = [5, 6, 7, 0];
+    for (let first = 0, zine = 1; first < Math.max(1, pageCount); first += 8, zine++) {
+      const real = (i) => (first + i < pageCount ? first + i : null);
+      const cells = [];
+      top.forEach((p, col) => cells.push({ row: 0, col, page: real(p), rot: 180 }));
+      bottom.forEach((p, col) => cells.push({ row: 1, col, page: real(p) }));
+      sides.push({ label: `Zine ${zine}`, cells });
     }
     return sides;
   }

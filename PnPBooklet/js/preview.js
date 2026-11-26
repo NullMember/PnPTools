@@ -18,13 +18,16 @@ function updatePreview() {
   });
 }
 
-// Grid-only controls are hidden in booklet mode.
+// Show the controls the layout mode uses.
 function updateModeUI() {
-  const saddle = document.getElementById('mode').value === 'saddle';
-  document.getElementById('gridPanel').hidden = saddle;
-  document.getElementById('directionPanel').hidden = saddle;
-  document.getElementById('bookletPanel').hidden = !saddle;
-  document.getElementById('duplexOutputGroup').hidden = !saddle && document.getElementById('duplex').value === 'off';
+  const mode = document.getElementById('mode').value;
+  const show = (id, on) => { document.getElementById(id).hidden = !on; };
+  show('gridPanel', mode === 'grid');
+  show('directionPanel', mode === 'grid');
+  show('bookletPanel', mode === 'saddle');
+  show('pagePanel', mode !== 'zine'); // a zine's pages are an eighth of the sheet
+  show('spacingPanel', mode !== 'zine');
+  show('duplexOutputGroup', mode === 'saddle' || (mode === 'grid' && document.getElementById('duplex').value !== 'off'));
 }
 
 // PDF pages are rendered for each preview, so a newer preview can start
@@ -57,12 +60,22 @@ async function generatePreviewSheet() {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvasW, canvasH);
 
-  side.cells.forEach(({ row, col, page }, i) => {
+  side.cells.forEach(({ row, col, page, rot }, i) => {
     const x = geo.cellX(col) * pxPerMM;
     const y = geo.cellY(row) * pxPerMM;
     const w = cfg.pageW * pxPerMM;
     const h = cfg.pageH * pxPerMM;
+    ctx.save();
+    if (rot) { // upside-down zine page: turn the cell about its centre
+      ctx.translate(x + w / 2, y + h / 2);
+      ctx.rotate((rot * Math.PI) / 180);
+      ctx.translate(-(x + w / 2), -(y + h / 2));
+    }
+    drawCell(x, y, w, h, page, i);
+    ctx.restore();
+  });
 
+  function drawCell(x, y, w, h, page, i) {
     if (page === null) {
       // Blank page added to complete the booklet
       ctx.save();
@@ -106,7 +119,7 @@ async function generatePreviewSheet() {
       const ty = cfg.pageNumPos.startsWith('top') ? y + offsetPx : y + h - offsetPx;
       ctx.fillText(String(page + cfg.pageNumStart), tx, ty);
     }
-  });
+  }
 
   ctx.save();
   ctx.strokeStyle = '#000000';
@@ -149,7 +162,16 @@ async function generatePreviewSheet() {
     warn.textContent = `The pages don't fit the sheet. Reduce the grid, gaps or page size${cfg.mode === 'grid' ? ', or use “Fit grid to sheet”' : ''}.`;
     stack.appendChild(warn);
   }
-  if (cfg.mode === 'saddle' || cfg.duplex !== 'off') {
+  if (cfg.mode === 'zine') {
+    const hint = document.createElement('div');
+    hint.className = 'input-hint';
+    const blanks = sides.length * 8 - state.pages.length;
+    hint.textContent = 'Print single-sided. Fold the sheet in half the long way, cut the fold between the middle two pages'
+      + `${cfg.marks ? ' (the marked line)' : ''}, open it, fold it the long way again, push the ends together and fold it into an 8-page zine.`
+      + `${cfg.sheetW < cfg.sheetH ? ' A landscape sheet gives the usual page shape.' : ''}`
+      + `${blanks ? ` ${blanks} blank page(s) added.` : ''}`;
+    stack.appendChild(hint);
+  } else if (cfg.mode === 'saddle' || cfg.duplex !== 'off') {
     const hint = document.createElement('div');
     hint.className = 'input-hint';
     const flip = duplexOutput(cfg) === 'one'

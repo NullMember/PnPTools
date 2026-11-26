@@ -58,7 +58,7 @@
       </div>
 
       <!-- Page Size -->
-      <div class="panel">
+      <div class="panel" id="pagePanel">
         <div class="panel-title">Page Size (each page cell) <span class="help" tabindex="0" data-tip="The size of each page on the sheet.">?</span></div>
         <div class="control-group">
           <label for="pagePreset">Preset</label>
@@ -94,6 +94,7 @@
           <select id="mode">
             <option value="grid">Grid (tile pages in order)</option>
             <option value="saddle">Saddle-stitch booklet (fold &amp; staple)</option>
+            <option value="zine">Mini-zine (8 pages, one sheet, one cut)</option>
           </select>
         </div>
       </div>
@@ -188,7 +189,7 @@
       </div>
 
       <!-- Spacing -->
-      <div class="panel">
+      <div class="panel" id="spacingPanel">
         <div class="panel-title">Spacing (mm)</div>
         <div class="row">
           <div class="control-group">

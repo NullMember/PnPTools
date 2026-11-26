@@ -26,25 +26,26 @@ async function downloadPDF() {
   }
 }
 
-function drawPageNumber(pdf, cfg, numText, x_mm, y_mm) {
+// rot 180: the page is upside down (zine), so is its number.
+function drawPageNumber(pdf, cfg, numText, x_mm, y_mm, rot = 0) {
   pdf.setFontSize(cfg.pageNumSize);
   pdf.setTextColor(cfg.pageNumColor);
-  let tx_mm, align;
-  if (cfg.pageNumPos.endsWith('left')) {
-    align = 'left';
-    tx_mm = x_mm + cfg.pageNumOffset;
-  } else if (cfg.pageNumPos.endsWith('right')) {
-    align = 'right';
-    tx_mm = x_mm + cfg.pageW - cfg.pageNumOffset;
-  } else {
-    align = 'center';
-    tx_mm = x_mm + cfg.pageW / 2;
-  }
+  // Where the text starts (left end of its baseline), as for an upright page.
+  const width = pdf.getTextWidth(numText);
+  let tx_mm;
+  if (cfg.pageNumPos.endsWith('left')) tx_mm = x_mm + cfg.pageNumOffset;
+  else if (cfg.pageNumPos.endsWith('right')) tx_mm = x_mm + cfg.pageW - cfg.pageNumOffset - width;
+  else tx_mm = x_mm + cfg.pageW / 2 - width / 2;
   const fontH_mm = cfg.pageNumSize * 0.352778;
   const ty_mm = cfg.pageNumPos.startsWith('top')
     ? y_mm + cfg.pageNumOffset + fontH_mm
     : y_mm + cfg.pageH - cfg.pageNumOffset;
-  pdf.text(numText, tx_mm, ty_mm, { align });
+  if (rot === 180) {
+    // Turn the start point about the cell's centre and write upside down.
+    pdf.text(numText, 2 * x_mm + cfg.pageW - tx_mm, 2 * y_mm + cfg.pageH - ty_mm, { angle: 180 });
+  } else {
+    pdf.text(numText, tx_mm, ty_mm);
+  }
 }
 
 function drawPdfBorder(pdf, cfg, x_mm, y_mm) {
@@ -73,7 +74,7 @@ async function buildPDF() {
   const cfg = readConfig();
   const sides = buildSides(cfg, state.pages.length);
   const format = document.getElementById('exportFormat').value;
-  const kind = cfg.mode === 'saddle' ? 'booklet' : 'sheets';
+  const kind = { saddle: 'booklet', zine: 'zine' }[cfg.mode] || 'sheets';
   const output = duplexOutput(cfg);
   if (output === 'one') {
     await PnP.exportPdf(await sidesToPdf(cfg, sides), format, PnP.outputName(state.sourceFiles, `${kind}.pdf`));
@@ -118,11 +119,15 @@ async function sidesToPdf(cfg, sides, what = 'PDF') {
         cropCanvas.height = Math.max(1, Math.round(sh));
         cropCanvas.getContext('2d').drawImage(src.canvas, p.sx * src.width, p.sy * src.height, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
         if (pg.pdfPage) src.canvas.width = 0; // release the high-res render
-        const dataURL = usePng ? cropCanvas.toDataURL('image/png') : cropCanvas.toDataURL('image/jpeg', 0.95);
-        pdf.addImage(dataURL, usePng ? 'PNG' : 'JPEG', x_mm + p.dx, y_mm + p.dy, p.dw, p.dh, undefined, 'FAST');
+        // An upside-down (zine) page: the image turned, its place mirrored in the cell.
+        const image = cell.rot ? rotateCanvas(cropCanvas, 180) : cropCanvas;
+        const dx = cell.rot ? cfg.pageW - p.dx - p.dw : p.dx;
+        const dy = cell.rot ? cfg.pageH - p.dy - p.dh : p.dy;
+        const dataURL = usePng ? image.toDataURL('image/png') : image.toDataURL('image/jpeg', 0.95);
+        pdf.addImage(dataURL, usePng ? 'PNG' : 'JPEG', x_mm + dx, y_mm + dy, p.dw, p.dh, undefined, 'FAST');
       }
 
-      if (cfg.pageNumEnabled) drawPageNumber(pdf, cfg, String(page + cfg.pageNumStart), x_mm, y_mm);
+      if (cfg.pageNumEnabled) drawPageNumber(pdf, cfg, String(page + cfg.pageNumStart), x_mm, y_mm, cell.rot);
       drawPdfBorder(pdf, cfg, x_mm, y_mm);
     }
 
