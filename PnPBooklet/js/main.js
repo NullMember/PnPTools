@@ -37,6 +37,36 @@ document.getElementById('fitGridBtn').addEventListener('click', () => {
   schedulePreview();
 });
 
+// Linked page size: typing a width or height changes the other to keep the
+// proportions the page had when the field was entered. Presets and "Match
+// page shape" set both, and the next edit keeps their proportions.
+// Called after PnP.init, which makes the mm/inch display fields.
+function linkPageSize() {
+  const link = document.getElementById('pageLink');
+  const pageW = document.getElementById('pageW');
+  const pageH = document.getElementById('pageH');
+  let ratio = null;
+  let syncing = false;
+  const pair = [[pageW, pageH, (w) => w / ratio], [pageH, pageW, (h) => h * ratio]];
+  for (const [field, other, follow] of pair) {
+    const shown = document.getElementById(`${field.id}__display`) || field; // what the user types in
+    shown.addEventListener('focus', () => {
+      const w = parseFloat(pageW.value), h = parseFloat(pageH.value);
+      ratio = w > 0 && h > 0 ? w / h : null;
+    });
+    shown.addEventListener('input', () => {
+      if (syncing || !link.checked || !ratio) return;
+      const v = parseFloat(field.value);
+      if (!(v > 0)) return;
+      syncing = true;
+      other.value = +follow(v).toFixed(2);
+      other.dispatchEvent(new Event('input', { bubbles: true })); // the preset follows
+      other.dispatchEvent(new Event('change', { bubbles: true })); // saved
+      syncing = false;
+    });
+  }
+}
+
 // Largest page with the first source page's shape that the layout fits.
 document.getElementById('matchPageBtn').addEventListener('click', () => {
   if (!state.pages.length) {
@@ -79,6 +109,7 @@ PnP.init({
   hasUnsavedWork: () => state.pages.length > 0,
 });
 
+linkPageSize();
 updateModeUI(); // settings are restored by now
 PnP.settings.onApply(updateModeUI); // and again when a project brings others
 

@@ -12,7 +12,7 @@
 <script src="../shared/pnp-theme.js"></script>
 <link rel="stylesheet" href="../shared/pnp-shared.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 </head>
 <body>
 
@@ -64,11 +64,15 @@
           <label for="pagePreset">Preset</label>
           <select id="pagePreset"></select>
         </div>
-        <div class="row">
+        <div class="row size-row">
           <div class="control-group">
             <label for="pageW">Width (mm)</label>
             <input type="number" id="pageW" value="148" min="5" max="1000" step="1" data-unit="mm">
           </div>
+          <label class="size-link" title="Link width and height: changing one keeps the proportions">
+            <input type="checkbox" id="pageLink" aria-label="Link width and height">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"/></svg>
+          </label>
           <div class="control-group">
             <label for="pageH">Height (mm)</label>
             <input type="number" id="pageH" value="210" min="5" max="1000" step="1" data-unit="mm">
@@ -289,23 +293,6 @@
         </div>
       </div>
 
-      <!-- Output Quality -->
-      <div class="panel">
-        <div class="panel-title">Output Quality <span class="help" tabindex="0" data-tip="PDF pages are rendered at this DPI. Images keep their own resolution.">?</span></div>
-        <div class="row">
-          <div class="control-group">
-            <label for="outputDpi">PDF Render DPI</label>
-            <input type="number" id="outputDpi" value="300" min="72" max="1200" step="1">
-          </div>
-          <div class="control-group">
-            <label for="imageFormat">Image Encoding</label>
-            <select id="imageFormat">
-              <option value="jpeg">JPEG (smaller)</option>
-              <option value="png">PNG (lossless)</option>
-            </select>
-          </div>
-        </div>
-      </div>
 
       <!-- Actions -->
       <div class="control-group">

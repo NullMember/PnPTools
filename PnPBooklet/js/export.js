@@ -1,5 +1,10 @@
-// PDF export: builds the full multi-sheet PDF via jsPDF, one PDF page per
-// printed sheet side (grid or saddle-stitch order, see geometry.js).
+// PDF export with pdf-lib: one PDF page per printed sheet side (see
+// buildSides in geometry.js). Source PDF pages go in as they are, vector text
+// and full-resolution images included, and JPEG and PNG pages keep their
+// original image data: nothing is redrawn at a fixed DPI or re-compressed.
+
+const PT_PER_MM = 72 / 25.4;
+const FALLBACK_DPI = 300; // for a source PDF that pdf-lib can't read
 
 // Render a pdf.js page (with the user's extra rotation) so that its full
 // width spans widthMm at the given DPI.
@@ -26,43 +31,6 @@ async function downloadPDF() {
   }
 }
 
-// rot 180: the page is upside down (zine), so is its number.
-function drawPageNumber(pdf, cfg, numText, x_mm, y_mm, rot = 0) {
-  pdf.setFontSize(cfg.pageNumSize);
-  pdf.setTextColor(cfg.pageNumColor);
-  // Where the text starts (left end of its baseline), as for an upright page.
-  const width = pdf.getTextWidth(numText);
-  let tx_mm;
-  if (cfg.pageNumPos.endsWith('left')) tx_mm = x_mm + cfg.pageNumOffset;
-  else if (cfg.pageNumPos.endsWith('right')) tx_mm = x_mm + cfg.pageW - cfg.pageNumOffset - width;
-  else tx_mm = x_mm + cfg.pageW / 2 - width / 2;
-  const fontH_mm = cfg.pageNumSize * 0.352778;
-  const ty_mm = cfg.pageNumPos.startsWith('top')
-    ? y_mm + cfg.pageNumOffset + fontH_mm
-    : y_mm + cfg.pageH - cfg.pageNumOffset;
-  if (rot === 180) {
-    // Turn the start point about the cell's centre and write upside down.
-    pdf.text(numText, 2 * x_mm + cfg.pageW - tx_mm, 2 * y_mm + cfg.pageH - ty_mm, { angle: 180 });
-  } else {
-    pdf.text(numText, tx_mm, ty_mm);
-  }
-}
-
-function drawPdfBorder(pdf, cfg, x_mm, y_mm) {
-  if (cfg.borderStyle === 'none') return;
-  const { pageW, pageH, borderStyle, borderWidth } = cfg;
-  pdf.setDrawColor(cfg.borderColor);
-  pdf.setLineWidth(borderWidth * 0.352778); // pt to mm
-  const dotted = borderStyle === 'dotted' || borderStyle === 'double-dotted';
-  pdf.setLineDashPattern(dotted ? [0.5, 0.5] : [], 0);
-  pdf.rect(x_mm, y_mm, pageW, pageH, 'S');
-  if (borderStyle === 'double' || borderStyle === 'double-dotted') {
-    const off = borderWidth * 0.352778 * 2;
-    pdf.rect(x_mm + off, y_mm + off, pageW - 2 * off, pageH - 2 * off, 'S');
-  }
-  pdf.setLineDashPattern([], 0);
-}
-
 // Front and back sides as two files, for printers that can't print
 // double-sided: print the fronts, turn the stack over and print the backs.
 function duplexOutput(cfg) {
@@ -87,62 +55,198 @@ async function buildPDF() {
   await PnP.exportPdf(await sidesToPdf(cfg, backs, 'backs'), format, PnP.outputName(state.sourceFiles, `${kind}_backs.pdf`));
 }
 
+function pdfColor(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return PDFLib.rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
+}
+
+// Embeds each source page into the output document once, however often it's
+// drawn. Each entry: { obj, rotate } where rotate is the clockwise turn
+// still to apply when drawing (the source's own /Rotate plus the user's).
+// prepare() embeds all the PDF pages a document needs from one source in a
+// single call, so the fonts and images they share are copied only once.
+function sourceEmbedder(out) {
+  const vector = new Map(); // "src:pageNo" -> PDFEmbeddedPage
+  const cache = new Map();
+
+  async function prepare(pages) {
+    const bySource = new Map();
+    for (const pg of pages) {
+      if (!pg.pdfPage) continue;
+      if (!bySource.has(pg.src)) bySource.set(pg.src, new Map());
+      bySource.get(pg.src).set(pg.pageNo, pg);
+    }
+    for (const [src, wanted] of bySource) {
+      let doc;
+      try {
+        doc = await PDFLib.PDFDocument.load(await state.sourceFiles[src].arrayBuffer(), { ignoreEncryption: true });
+      } catch (err) {
+        continue; // drawn from a render instead
+      }
+      const pageNos = [...wanted.keys()];
+      const pages = pageNos.map((n) => doc.getPage(n - 1));
+      const boxes = pages.map((page) => {
+        const box = page.getCropBox();
+        return { left: box.x, bottom: box.y, right: box.x + box.width, top: box.y + box.height };
+      });
+      const embedded = await out.embedPages(pages, boxes);
+      pageNos.forEach((n, i) => vector.set(`${src}:${n}`, embedded[i]));
+    }
+  }
+
+  async function embed(pg, fullWmm) {
+    const rotation = pg.rotation || 0;
+    if (pg.pdfPage) {
+      const page = vector.get(`${pg.src}:${pg.pageNo}`);
+      if (page) return { obj: page, rotate: (pg.pdfPage.rotate + rotation) % 360 };
+      // Unreadable by pdf-lib (damaged or unusual): a high-resolution render.
+      const src = await renderPdfPageAt(pg.pdfPage, rotation, fullWmm, FALLBACK_DPI);
+      const obj = await out.embedPng(await canvasPng(src.canvas));
+      src.canvas.width = 0;
+      return { obj, rotate: 0 };
+    }
+    // Image pages: the file's own JPEG or PNG data when it matches what the
+    // browser decoded (an EXIF-rotated photo doesn't), else lossless PNG.
+    const file = state.sourceFiles[pg.src];
+    let obj = null;
+    try {
+      if (file.type === 'image/jpeg') obj = await out.embedJpg(await file.arrayBuffer());
+      else if (file.type === 'image/png') obj = await out.embedPng(await file.arrayBuffer());
+    } catch (err) {
+      obj = null;
+    }
+    if (!obj || obj.width !== pg.canvas.width || obj.height !== pg.canvas.height) {
+      obj = await out.embedPng(await canvasPng(pg.canvas));
+    }
+    return { obj, rotate: rotation };
+  }
+
+  const get = (pg, fullWmm) => {
+    const key = `${pg.src}:${pg.pageNo}:${pg.rotation || 0}`;
+    if (!cache.has(key)) cache.set(key, embed(pg, fullWmm));
+    return cache.get(key);
+  };
+  return { prepare, get };
+}
+
+async function canvasPng(canvas) {
+  const blob = await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not encode a page image.'))), 'image/png'));
+  return blob.arrayBuffer();
+}
+
 // A PDF with one page per sheet side.
 async function sidesToPdf(cfg, sides, what = 'PDF') {
   const geo = gridGeometry(cfg);
-  const outputDpi = parseFloat(document.getElementById('outputDpi').value) || 300;
-  const usePng = document.getElementById('imageFormat').value === 'png';
-
-  const { jsPDF } = window.jspdf;
-  const orientation = cfg.sheetW > cfg.sheetH ? 'l' : 'p';
-  const pdf = new jsPDF({ orientation, unit: 'mm', format: [cfg.sheetW, cfg.sheetH] });
+  const out = await PDFLib.PDFDocument.create();
+  const font = await out.embedFont(PDFLib.StandardFonts.Helvetica);
+  const sources = sourceEmbedder(out);
+  loadingText.textContent = `Reading source pages for the ${what}...`;
+  await sources.prepare(sides.flatMap((side) => side.cells.filter((c) => c.page !== null).map((c) => state.pages[c.page])));
+  const sheetW = cfg.sheetW * PT_PER_MM, sheetH = cfg.sheetH * PT_PER_MM;
+  // mm from the sheet's top-left -> PDF points from its bottom-left
+  const px = (mm) => mm * PT_PER_MM;
+  const py = (mm) => sheetH - mm * PT_PER_MM;
 
   for (let s = 0; s < sides.length; s++) {
     loadingText.textContent = `Building ${what} page ${s + 1}/${sides.length}...`;
-    if (s > 0) pdf.addPage([cfg.sheetW, cfg.sheetH], orientation);
+    const page = out.addPage([sheetW, sheetH]);
 
     for (const cell of sides[s].cells) {
-      const { row, col, page } = cell;
-      if (page === null) continue; // blank booklet page
-      const x_mm = geo.cellX(col);
-      const y_mm = geo.cellY(row);
-
-      const pg = state.pages[page];
+      if (cell.page === null) continue; // blank booklet page
+      const x = geo.cellX(cell.col), y = geo.cellY(cell.row);
+      const pg = state.pages[cell.page];
       const p = placePage(pageInfo(pg), cfg, cell);
-      if (p.dw) {
-        const src = pg.pdfPage
-          ? await renderPdfPageAt(pg.pdfPage, pg.rotation, p.fullWmm, outputDpi)
-          : previewSource(pg); // image pages are kept at full resolution
-        const sw = p.sw * src.width, sh = p.sh * src.height;
-        const cropCanvas = document.createElement('canvas');
-        cropCanvas.width = Math.max(1, Math.round(sw));
-        cropCanvas.height = Math.max(1, Math.round(sh));
-        cropCanvas.getContext('2d').drawImage(src.canvas, p.sx * src.width, p.sy * src.height, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
-        if (pg.pdfPage) src.canvas.width = 0; // release the high-res render
-        // An upside-down (zine) page: the image turned, its place mirrored in the cell.
-        const image = cell.rot ? rotateCanvas(cropCanvas, 180) : cropCanvas;
-        const dx = cell.rot ? cfg.pageW - p.dx - p.dw : p.dx;
-        const dy = cell.rot ? cfg.pageH - p.dy - p.dh : p.dy;
-        const dataURL = usePng ? image.toDataURL('image/png') : image.toDataURL('image/jpeg', 0.95);
-        pdf.addImage(dataURL, usePng ? 'PNG' : 'JPEG', x_mm + dx, y_mm + dy, p.dw, p.dh, undefined, 'FAST');
-      }
-
-      if (cfg.pageNumEnabled) drawPageNumber(pdf, cfg, String(page + cfg.pageNumStart), x_mm, y_mm, cell.rot);
-      drawPdfBorder(pdf, cfg, x_mm, y_mm);
+      if (p.dw) drawPlaced(page, await sources.get(pg, p.fullWmm), cfg, cell, p, x, y, px, py);
+      if (cfg.pageNumEnabled) drawPageNumber(page, font, cfg, String(cell.page + cfg.pageNumStart), x, y, cell.rot, px, py);
+      drawBorder(page, cfg, x, y, px, py);
     }
 
-    const marks = markLines(cfg, geo);
-    if (marks.length) {
-      pdf.setDrawColor('#000000');
-      pdf.setLineWidth(MARK_WIDTH);
-      for (const l of marks) {
-        pdf.setLineDashPattern(l.fold ? [1, 1] : [], 0);
-        pdf.line(l.x1, l.y1, l.x2, l.y2);
-      }
-      pdf.setLineDashPattern([], 0);
+    for (const l of markLines(cfg, geo)) {
+      page.drawLine({
+        start: { x: px(l.x1), y: py(l.y1) },
+        end: { x: px(l.x2), y: py(l.y2) },
+        thickness: MARK_WIDTH * PT_PER_MM,
+        color: PDFLib.rgb(0, 0, 0),
+        dashArray: l.fold ? [PT_PER_MM, PT_PER_MM] : undefined,
+      });
     }
-
-    await new Promise(r => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
   }
-  return pdf.output('blob');
+  return new Blob([await out.save({ useObjectStreams: false })], { type: 'application/pdf' });
+}
+
+// Draw a placed page: the whole source, positioned so its visible part lands
+// on the placement, clipped to that placement.
+function drawPlaced(page, emb, cfg, cell, p, cellX, cellY, px, py) {
+  // The whole (rotated) source and the visible part, in mm within the cell.
+  const full = { w: p.dw / p.sw, h: p.dh / p.sh };
+  full.x = p.dx - p.sx * full.w;
+  full.y = p.dy - p.sy * full.h;
+  let vis = { x: p.dx, y: p.dy, w: p.dw, h: p.dh };
+  let src = full;
+  if (cell.rot === 180) { // upside-down zine page: mirrored within the cell
+    const flip = (r) => ({ x: cfg.pageW - r.x - r.w, y: cfg.pageH - r.y - r.h, w: r.w, h: r.h });
+    vis = flip(vis);
+    src = flip(full);
+  }
+  const turn = (emb.rotate + (cell.rot || 0)) % 360; // clockwise
+  // Rectangle the source covers on the sheet, in points.
+  const L = px(cellX + src.x), B = py(cellY + src.y + src.h);
+  const W = src.w * PT_PER_MM, H = src.h * PT_PER_MM;
+  // pdf-lib turns counter-clockwise about the drawing's own bottom-left
+  // corner, so place that corner where it ends up after the turn.
+  const at = {
+    0: { x: L, y: B, width: W, height: H },
+    90: { x: L, y: B + H, width: H, height: W },
+    180: { x: L + W, y: B + H, width: W, height: H },
+    270: { x: L + W, y: B, width: H, height: W },
+  }[turn];
+  page.pushOperators(
+    PDFLib.pushGraphicsState(),
+    PDFLib.rectangle(px(cellX + vis.x), py(cellY + vis.y + vis.h), vis.w * PT_PER_MM, vis.h * PT_PER_MM),
+    PDFLib.clip(),
+    PDFLib.endPath(),
+  );
+  const opts = { ...at, rotate: PDFLib.degrees(-turn) };
+  if (emb.obj instanceof PDFLib.PDFEmbeddedPage) page.drawPage(emb.obj, opts);
+  else page.drawImage(emb.obj, opts);
+  page.pushOperators(PDFLib.popGraphicsState());
+}
+
+// rot 180: the page is upside down (zine), so is its number.
+function drawPageNumber(page, font, cfg, text, x, y, rot, px, py) {
+  const size = cfg.pageNumSize;
+  const width = font.widthOfTextAtSize(text, size) / PT_PER_MM;
+  // Where the text starts (left end of its baseline), as for an upright page.
+  let tx;
+  if (cfg.pageNumPos.endsWith('left')) tx = x + cfg.pageNumOffset;
+  else if (cfg.pageNumPos.endsWith('right')) tx = x + cfg.pageW - cfg.pageNumOffset - width;
+  else tx = x + cfg.pageW / 2 - width / 2;
+  const ty = cfg.pageNumPos.startsWith('top')
+    ? y + cfg.pageNumOffset + size / PT_PER_MM
+    : y + cfg.pageH - cfg.pageNumOffset;
+  const color = pdfColor(cfg.pageNumColor);
+  if (rot === 180) {
+    // Turn the start point about the cell's centre and write upside down.
+    page.drawText(text, { x: px(2 * x + cfg.pageW - tx), y: py(2 * y + cfg.pageH - ty), size, font, color, rotate: PDFLib.degrees(180) });
+  } else {
+    page.drawText(text, { x: px(tx), y: py(ty), size, font, color });
+  }
+}
+
+function drawBorder(page, cfg, x, y, px, py) {
+  if (cfg.borderStyle === 'none') return;
+  const { pageW, pageH, borderStyle, borderWidth } = cfg;
+  const dotted = borderStyle === 'dotted' || borderStyle === 'double-dotted';
+  const rect = (rx, ry, w, h) => page.drawRectangle({
+    x: px(rx), y: py(ry + h), width: w * PT_PER_MM, height: h * PT_PER_MM,
+    borderColor: pdfColor(cfg.borderColor),
+    borderWidth,
+    borderDashArray: dotted ? [0.5 * PT_PER_MM, 0.5 * PT_PER_MM] : undefined,
+  });
+  rect(x, y, pageW, pageH);
+  if (borderStyle === 'double' || borderStyle === 'double-dotted') {
+    const off = (borderWidth / PT_PER_MM) * 2;
+    rect(x + off, y + off, pageW - 2 * off, pageH - 2 * off);
+  }
 }

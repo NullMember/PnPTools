@@ -1,23 +1,37 @@
 // PnPBooklet (PnPBooklet/index.html): PDF pages, preview and export.
 const fs = require('node:fs');
+const zlib = require('node:zlib');
 const { test, expect, download } = require('./helpers');
 
 // A PDF of `n` card-sized pages, each filled with a colour, made in the page.
 async function makePdf(page, n) {
-  const b64 = await page.evaluate((n) => {
-    const { jsPDF } = window.jspdf;
-    const pdf = new jsPDF({ unit: 'mm', format: [63, 88] });
+  const b64 = await page.evaluate(async (n) => {
+    const pt = (mm) => (mm * 72) / 25.4;
+    const pdf = await PDFLib.PDFDocument.create();
     for (let i = 0; i < n; i++) {
-      if (i) pdf.addPage([63, 88]);
-      pdf.setFillColor(40, 80 + i * 5, 200);
-      pdf.rect(0, 0, 63, 88, 'F');
-      pdf.setFontSize(40);
-      pdf.text(String(i + 1), 20, 50);
+      const p = pdf.addPage([pt(63), pt(88)]);
+      p.drawRectangle({ x: 0, y: 0, width: pt(63), height: pt(88), color: PDFLib.rgb(40 / 255, (80 + i * 5) / 255, 200 / 255) });
+      p.drawText(String(i + 1), { x: pt(20), y: pt(38), size: 40 });
     }
-    return pdf.output('datauristring').split(',')[1];
+    return pdf.saveAsBase64();
   }, n);
   return { name: 'Rules.pdf', mimeType: 'application/pdf', buffer: Buffer.from(b64, 'base64') };
 }
+
+// A PDF's text with its compressed streams inflated, to look for drawing operators.
+function pdfContent(path) {
+  const raw = fs.readFileSync(path);
+  let text = raw.toString('latin1');
+  const re = /stream\r?\n/g;
+  let m;
+  while ((m = re.exec(raw.toString('latin1')))) {
+    const start = m.index + m[0].length;
+    const end = raw.indexOf('endstream', start);
+    try { text += zlib.inflateSync(raw.subarray(start, end)).toString('latin1'); } catch (err) { /* not deflated */ }
+  }
+  return text;
+}
+const pageCount = (path) => (fs.readFileSync(path, 'latin1').match(/\/Type \/Page\b/g) || []).length;
 
 const thumbs = (page) => page.locator('#pageThumbs .page-thumb');
 const sideLabel = (page) => page.locator('.preview-nav span');
@@ -225,7 +239,7 @@ test('cut and fold marks frame the booklet spreads', async ({ page }) => {
   expect(lines.every((l) => l.y2 <= 45 || l.y1 >= 165 || l.x2 <= 28.5 || l.x1 >= 268.5)).toBe(true);
 
   const pdf = await download(page, () => page.click('#downloadBtn'));
-  expect(fs.readFileSync(pdf.path, 'latin1')).toMatch(/\[[\d.]+ [\d.]+\] 0\.? d/); // the dashed fold marks
+  expect(pdfContent(pdf.path)).toMatch(/\[[\d.]+ [\d.]+\] 0 d/); // the dashed fold marks
 });
 
 test('a long booklet is split into signatures', async ({ page }) => {
@@ -362,6 +376,99 @@ test('cut and stack orders pages so the cut piles stack in order', async ({ page
 
   await page.selectOption('#duplex', 'alternate'); // fronts and backs stay together
   await expect.poll(pages).toEqual([[0, 4], [1, 5], [2], [3]]);
+});
+
+test('linked width and height keep the page proportions', async ({ page }) => {
+  // Unlinked: the height stays.
+  await setNumber(page, 'pageW', 100);
+  await expect(page.locator('#pageH')).toHaveValue('210');
+  await setNumber(page, 'pageW', 148);
+
+  await page.getByLabel('Link width and height').check();
+  await setNumber(page, 'pageW', 74); // half of A5
+  await expect(page.locator('#pageH')).toHaveValue('105');
+  await expect(page.locator('#pageH__display')).toHaveValue('105');
+  await setNumber(page, 'pageH', 210);
+  await expect(page.locator('#pageW')).toHaveValue('148');
+  await expect(page.locator('#pagePreset')).toHaveValue('a5');
+});
+
+test('PDF pages go into the output as they are, not as pictures', async ({ page }) => {
+  await page.setInputFiles('#fileInput', await makePdf(page, 2));
+  const pdf = await download(page, () => page.click('#downloadBtn'));
+  const content = pdfContent(pdf.path);
+  expect(content).toMatch(/\/Subtype \/Form/); // the source pages, embedded
+  expect(content).not.toMatch(/\/Subtype \/Image/); // nothing rasterised
+  expect(content).toMatch(/\(1\) Tj|<[0-9A-F]+> Tj/); // the page's text is still text
+});
+
+test('JPEG pages keep their original image data', async ({ page }) => {
+  const jpeg = await page.evaluate(async () => {
+    const c = document.createElement('canvas');
+    c.width = 300; c.height = 420;
+    const g = c.getContext('2d');
+    g.fillStyle = '#c33'; g.fillRect(0, 0, 300, 420);
+    g.fillStyle = '#fff'; g.fillRect(50, 50, 100, 100);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  });
+  const bytes = Buffer.from(jpeg);
+  await page.setInputFiles('#fileInput', { name: 'Page.jpg', mimeType: 'image/jpeg', buffer: bytes });
+  const pdf = await download(page, () => page.click('#downloadBtn'));
+  expect(fs.readFileSync(pdf.path).includes(bytes)).toBe(true);
+});
+
+// Colours of an exported PDF's first page at points given as fractions of the page.
+async function exportedColours(page, path, points) {
+  const b64 = fs.readFileSync(path).toString('base64');
+  return page.evaluate(async ([b64, points]) => {
+    const data = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const doc = await pdfjsLib.getDocument({ data }).promise;
+    const pg = await doc.getPage(1);
+    const vp = pg.getViewport({ scale: 1 });
+    const c = document.createElement('canvas');
+    c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    return points.map(([x, y]) => {
+      const [r, g, b] = c.getContext('2d').getImageData(Math.round(x * c.width), Math.round(y * c.height), 1, 1).data;
+      return r > 200 && b < 80 ? 'red' : b > 200 && r < 80 ? 'blue' : r > 230 && g > 230 && b > 230 ? 'white' : `${r},${g},${b}`;
+    });
+  }, [b64, points]);
+}
+
+test('turned and upside-down pages come out the right way round', async ({ page }) => {
+  // A square page: red top half, blue bottom half.
+  const b64 = await page.evaluate(async () => {
+    const pdf = await PDFLib.PDFDocument.create();
+    const p = pdf.addPage([200, 200]);
+    p.drawRectangle({ x: 0, y: 100, width: 200, height: 100, color: PDFLib.rgb(1, 0, 0) });
+    p.drawRectangle({ x: 0, y: 0, width: 200, height: 100, color: PDFLib.rgb(0, 0, 1) });
+    return pdf.saveAsBase64();
+  });
+  await setNumber(page, 'sheetW', 100);
+  await setNumber(page, 'sheetH', 100);
+  await setNumber(page, 'pageW', 100);
+  await setNumber(page, 'pageH', 100);
+  await page.fill('#cols', '1');
+  await page.setInputFiles('#fileInput', { name: 'Square.pdf', mimeType: 'application/pdf', buffer: Buffer.from(b64, 'base64') });
+  await expect(thumbs(page)).toHaveCount(1);
+  const sample = [[0.5, 0.1], [0.9, 0.5], [0.5, 0.9], [0.1, 0.5]]; // top, right, bottom, left
+  const exportNow = async () => exportedColours(page, (await download(page, () => page.click('#downloadBtn'))).path, sample);
+
+  expect((await exportNow()).filter((c, i) => i % 2 === 0)).toEqual(['red', 'blue']);
+  const rotate = async () => {
+    await thumbs(page).first().hover();
+    await page.getByRole('button', { name: 'Rotate page 1' }).click();
+  };
+  await rotate(); // 90° clockwise: red on the right
+  const turned = await exportNow();
+  expect([turned[1], turned[3]]).toEqual(['red', 'blue']);
+  await rotate(); // 180°
+  const upside = await exportNow();
+  expect([upside[0], upside[2]]).toEqual(['blue', 'red']);
+  await rotate(); // 270°: red on the left
+  const back = await exportNow();
+  expect([back[1], back[3]]).toEqual(['blue', 'red']);
 });
 
 test('pages use paper sizes, and card sheets go to Layout', async ({ page }) => {

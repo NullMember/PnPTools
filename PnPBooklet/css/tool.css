@@ -17,6 +17,44 @@
     background: none;
 }
 
+/* ---- PnPBooklet: linked page width and height ----------------------------- */
+
+.size-row {
+    align-items: flex-end;
+}
+
+.size-row > .size-link {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 38px;
+    margin-bottom: 12px; /* level with the inputs, above their group's margin */
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text-dim);
+    cursor: pointer;
+}
+
+.size-link input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+}
+
+.size-link:hover,
+.size-link:has(input:focus-visible) {
+    border-color: var(--accent);
+}
+
+.size-link:has(input:checked) {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+}
+
 /* ---- PnPBooklet: page strip, preview navigation --------------------------- */
 
 .panel[hidden] {
