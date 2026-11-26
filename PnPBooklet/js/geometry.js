@@ -20,6 +20,7 @@ function readConfig() {
     duplex: mode === 'grid' ? v('duplex') : 'off',
     sigPages: saddle ? Math.max(0, parseInt(v('sigPages')) || 0) : 0,
     creep: saddle ? Math.max(0, f('creep')) : 0,
+    gutter: mode === 'zine' ? 0 : Math.max(0, f('gutter')),
     borderStyle: v('borderStyle'),
     borderWidth: f('borderWidth'),
     borderColor: v('borderColor'),
@@ -182,12 +183,12 @@ function buildSides(cfg, pageCount) {
         // trimming eats their margin, so their pages move toward the spine.
         const creep = f.sheet * cfg.creep;
         front.push(
-          { row, col: left, page: f.front[0], shift: creep },
-          { row, col: left + 1, page: f.front[1], shift: -creep },
+          { row, col: left, page: f.front[0], shift: creep, spine: 'right' },
+          { row, col: left + 1, page: f.front[1], shift: -creep, spine: 'left' },
         );
         back.push(
-          { row, col: mirror(left + 1), page: f.back[0], shift: creep },
-          { row, col: mirror(left), page: f.back[1], shift: -creep },
+          { row, col: mirror(left + 1), page: f.back[0], shift: creep, spine: 'right' },
+          { row, col: mirror(left), page: f.back[1], shift: -creep, spine: 'left' },
         );
       }
       sides.push({ label: `Sheet ${sheet} · front`, face: 'front', cells: front });
@@ -224,8 +225,9 @@ function buildSides(cfg, pageCount) {
       order.forEach(([row, col], i) => {
         const pair = pairs[first + i];
         if (!pair) return;
-        front.push({ row, col, page: pair[0] });
-        if (pair[1] !== null) back.push({ row, col: mirror(col), page: pair[1] });
+        // Bound on the left of the front, so on the right of the back.
+        front.push({ row, col, page: pair[0], spine: 'left' });
+        if (pair[1] !== null) back.push({ row, col: mirror(col), page: pair[1], spine: 'right' });
       });
       sides.push({ label: `Sheet ${sheet} · front`, face: 'front', cells: front });
       sides.push({ label: `Sheet ${sheet} · back`, face: 'back', cells: back });
@@ -237,7 +239,7 @@ function buildSides(cfg, pageCount) {
     const cells = [];
     order.forEach(([row, col], i) => {
       const page = s * perSheet + i;
-      if (page < pageCount) cells.push({ row, col, page });
+      if (page < pageCount) cells.push({ row, col, page, spine: 'left' });
     });
     sides.push({ label: `Sheet ${s + 1}`, cells });
   }
@@ -381,7 +383,9 @@ function placePage(info, cfg, cell = {}) {
   const sy = Math.min(Math.max(cfg.cropTop / src.h, 0), 0.99);
   const sw = Math.max(0.01, 1 - sx - cfg.cropRight / src.w);
   const sh = Math.max(0.01, 1 - sy - cfg.cropBottom / src.h);
-  const box = { x: 0, y: 0, w: pageW, h: pageH };
+  // The page fills its cell less the gutter on the cell's spine side.
+  const gutter = cell.spine ? Math.min(cfg.gutter || 0, pageW * 0.9) : 0;
+  const box = { x: cell.spine === 'left' ? gutter : 0, y: 0, w: pageW - gutter, h: pageH };
   const ratio = (sw * src.w) / (sh * src.h);
   let dw = box.w, dh = box.h;
   if (cfg.scaleMode === 'fit' || cfg.scaleMode === 'fill') {

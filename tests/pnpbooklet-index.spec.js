@@ -326,6 +326,32 @@ test('a mini-zine puts 8 pages on one sheet, the top row upside down', async ({ 
   expect((text.match(/\/Type \/Page\b/g) || []).length).toBe(1);
 });
 
+// [col, dx, dw] of every cell on every side.
+function placements(page) {
+  return page.evaluate(() => {
+    const cfg = readConfig();
+    return buildSides(cfg, state.pages.length).map((s) => s.cells.map((c) => {
+      const p = placePage(pageInfo(state.pages[c.page]), cfg, c);
+      return [c.col, +p.dx.toFixed(3), +p.dw.toFixed(3)];
+    }));
+  });
+}
+
+test('the gutter leaves room on the binding side of every page', async ({ page }) => {
+  await page.selectOption('#scaleMode', 'stretch');
+  await setNumber(page, 'gutter', 10);
+  await page.setInputFiles('#fileInput', await makePdf(page, 4));
+  await expect(sideLabel(page)).toContainText('1 of 2');
+  // Single-sided grid: bound on the left.
+  expect((await placements(page))[0]).toEqual([[0, 10, 138], [1, 10, 138]]);
+  // Double-sided: the left of fronts, the right of backs.
+  await page.selectOption('#duplex', 'alternate');
+  await expect.poll(() => placements(page)).toEqual([[[0, 10, 138], [1, 10, 138]], [[1, 0, 138], [0, 0, 138]]]);
+  // Booklet: toward the spine in the middle of each spread.
+  await page.selectOption('#mode', 'saddle');
+  await expect.poll(() => placements(page)).toEqual([[[0, 0, 138], [1, 10, 138]], [[0, 0, 138], [1, 10, 138]]]);
+});
+
 test('pages use paper sizes, and card sheets go to Layout', async ({ page }) => {
   await expect(page.locator('#pagePreset')).toHaveValue('a5');
   await expect(page.locator('#pagePreset option', { hasText: 'Poker' })).toHaveCount(0);
